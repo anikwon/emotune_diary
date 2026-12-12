@@ -41,3 +41,8 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Native/Gradle build caches
+/android/app/.cxx/
+/android/gradle/native/
+/android/gradle/wrapper/dists/

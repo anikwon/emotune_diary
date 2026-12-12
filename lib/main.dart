@@ -12,6 +12,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:emotune_diary/mood_analyzer.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,7 +36,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'EmoTune',
-      //debugShowCheckedModeBanner: false,
+      debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.light(
           primary: Colors.grey.shade800,
@@ -80,7 +82,16 @@ class _EmotionDiaryState extends State<EmotionDiary> {
   late ScrollController _scrollController;
   final double diaryCardHeight = 200.0;
   final AudioPlayer _audioPlayer = AudioPlayer();
-  bool _showMoodWarning = false;
+  MoodAlert? _moodAlert;
+
+  // 기분 선택지 (추가/수정 공통)
+  static const List<String> _moodOptions = [
+    '매우 좋음',
+    '좋음',
+    '보통',
+    '나쁨',
+    '매우 나쁨',
+  ];
 
   @override
   void initState() {
@@ -98,16 +109,29 @@ class _EmotionDiaryState extends State<EmotionDiary> {
   }
 
   Future<void> _initializeDatabase() async {
-    _database = await openDatabase(
-      join(await getDatabasesPath(), 'diary.db'),
-      onCreate: (db, version) {
-        return db.execute(
-          "CREATE TABLE diaries(id INTEGER PRIMARY KEY, date TEXT, content TEXT, emotion TEXT)",
+    try {
+      final dbPath = join(await getDatabasesPath(), 'diary.db');
+      _database = await openDatabase(
+        dbPath,
+        onCreate: (db, version) {
+          return db.execute(
+            "CREATE TABLE diaries(id INTEGER PRIMARY KEY, date TEXT, content TEXT, emotion TEXT)",
+          );
+        },
+        version: 1,
+      );
+      await _loadDiaryEntries();
+    } catch (e) {
+      debugPrint('Database initialization error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(
+            content: Text('데이터베이스 초기화 중 오류가 발생했습니다'),
+            backgroundColor: Colors.red,
+          ),
         );
-      },
-      version: 1,
-    );
-    _loadDiaryEntries();
+      }
+    }
   }
 
   Future<void> _loadDiaryEntries() async {
@@ -157,11 +181,12 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     _loadDiaryEntries();
   }
 
-  Future<void> _updateDiaryContent(int id) async {
+  Future<void> _updateDiaryContent(int id, String emotion) async {
     await _database.update(
       'diaries',
       {
         'content': _contentController.text,
+        'emotion': emotion,
       },
       where: 'id = ?',
       whereArgs: [id],
@@ -298,7 +323,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                   context: context,
                   builder: (context) => AboutDialog(
                     applicationName: 'EmoTune Diary',
-                    applicationVersion: '1.0.0',
+                    applicationVersion: '1.0.5',
                     applicationIcon: Image.asset(
                       'assets/icon/app_icon.png',
                       width: 50,
@@ -317,6 +342,14 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                       Text(
                         '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 이 앱은 외부 저장소에 데이터를 저장하지 않습니다.',
                         style: TextStyle(fontSize: 14),
+                      ),
+                      SizedBox(height: 12),
+                      Text(
+                        '기록을 자주 남기지 않으면 판단할 데이터가 부족해서 경고가 거의 뜨지 않습니다',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       SizedBox(height: 16),
                       Text(
@@ -535,7 +568,9 @@ class _EmotionDiaryState extends State<EmotionDiary> {
             ),
           ),
           SizedBox(height: 10),
-          (_showMoodWarning) ? _buildMoodWarning() : SizedBox.shrink(),
+          (_moodAlert != null && _moodAlert!.isActive)
+              ? _buildMoodWarning(_moodAlert!)
+              : SizedBox.shrink(),
           Expanded(
             child: ListView.builder(
               controller: _scrollController,
@@ -779,6 +814,8 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     if (diary == null) return;
 
     _contentController.text = diary['content'];
+    // 수정 다이얼로그 안에서 바뀔 기분 값 (저장 시 반영)
+    String editEmotion = diary['emotion'] as String;
 
     showDialog(
       context: context,
@@ -808,22 +845,24 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                   ],
                 ),
                 SizedBox(height: 16),
-                // 수정 불가능한 기분 상태 표시
-                Container(
-                  padding: EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.shade200,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(_getEmotionIcon(diary['emotion'])),
-                      SizedBox(width: 8),
-                      Text(
-                        diary['emotion'],
-                        style: TextStyle(fontSize: 16),
-                      ),
-                    ],
+                // 기분 선택 (수정 가능). 선택 상태만 바뀌도록 StatefulBuilder 사용
+                StatefulBuilder(
+                  builder: (context, setMoodState) => Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _moodOptions.map((mood) {
+                      return ChoiceChip(
+                        avatar: Icon(_getEmotionIcon(mood), size: 18),
+                        label: Text(mood),
+                        selected: editEmotion == mood,
+                        selectedColor: Colors.grey.shade400,
+                        onSelected: (_) {
+                          setMoodState(() {
+                            editEmotion = mood;
+                          });
+                        },
+                      );
+                    }).toList(),
                   ),
                 ),
                 SizedBox(height: 16),
@@ -858,7 +897,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                     SizedBox(width: 8),
                     ElevatedButton(
                       onPressed: () {
-                        _updateDiaryContent(id);
+                        _updateDiaryContent(id, editEmotion);
                         Navigator.pop(context);
                       },
                       style: ElevatedButton.styleFrom(
@@ -940,10 +979,10 @@ class _EmotionDiaryState extends State<EmotionDiary> {
         buffer.writeln('\n${'-' * 40}\n');
       }
 
-      // Get download folder path
-      final downloadPath = '/storage/emulated/0/Download';
+      // 앱 전용 저장소에 저장 (외부 공용 폴더에 두지 않음)
+      final docsDir = await getApplicationDocumentsDirectory();
       final fileName = 'emotune_diary_${_getFormattedDateTime()}.txt';
-      final file = File('$downloadPath/$fileName');
+      final file = File(join(docsDir.path, fileName));
 
       // Write with UTF-8 encoding
       await file.writeAsString(
@@ -951,9 +990,15 @@ class _EmotionDiaryState extends State<EmotionDiary> {
         encoding: utf8,
       );
 
+      // 저장된 파일을 공유 시트로 열어 사용자가 원하는 곳에 보관하도록 함
+      await Share.shareXFiles(
+        [XFile(file.path)],
+        text: 'EmoTune 일기 내보내기',
+      );
+
       ScaffoldMessenger.of(this.context).showSnackBar(
         SnackBar(
-          content: Text('다운로드 폴더에 일기가 저장되었습니다'),
+          content: Text('일기 파일을 생성했습니다'),
           backgroundColor: Colors.grey.shade600,
         ),
       );
@@ -1023,32 +1068,25 @@ class _EmotionDiaryState extends State<EmotionDiary> {
       );
 
   void _checkMoodChanges() {
-    // 최근 14일간의 데이터 분석
-    final now = DateTime.now();
-    final fourteenDaysAgo = now.subtract(Duration(days: 14));
-    final recentDiaries = _diaryEntries.entries
-        .where((e) => e.key.isAfter(fourteenDaysAgo))
-        .expand((e) => e.value)
+    final records = _diaryEntries.values
+        .expand((list) => list)
+        .map((row) => MoodRecord.fromEmotion(
+              date: DateTime.parse(row['date'].toString()),
+              emotion: row['emotion'] as String,
+            ))
         .toList();
 
-    final hasWarning = MoodAnalyzer.hasSevereMoodChange(recentDiaries);
+    final alert = MoodAnalyzer.evaluate(records);
+    final wasActive = _moodAlert?.isActive ?? false;
 
-    if (hasWarning && !_showMoodWarning) {
-      setState(() {
-        _showMoodWarning = true;
-      });
+    setState(() {
+      _moodAlert = alert;
+    });
+
+    // 경고가 새로 활성화될 때만 소리 재생
+    if (alert.isActive && !wasActive) {
       _audioPlayer.play(AssetSource('sounds/ring_drop.mp3'));
-    } else if (!hasWarning && _showMoodWarning) {
-      setState(() {
-        _showMoodWarning = false;
-      });
     }
-  }
-
-  // Add method to get Download directory
-  Future<String> _getDownloadPath() async {
-    final directory = Directory('/storage/emulated/0/Download');
-    return directory.path;
   }
 
   // Add helper method for filename generation
@@ -1079,25 +1117,42 @@ class _EmotionDiaryState extends State<EmotionDiary> {
 
     if (confirm == true) {
       try {
-        final downloadPath = await _getDownloadPath();
         final dbPath = join(await getDatabasesPath(), 'diary.db');
-        final backupPath = join(downloadPath, 'emotune_diary_backup.db');
+
+        // 앱 전용 저장소의 backups 폴더에 복사 후 공유 시트로 보관 위치 선택
+        final docsDir = await getApplicationDocumentsDirectory();
+        final backupDir = Directory(join(docsDir.path, 'backups'));
+        await backupDir.create(recursive: true);
+        final backupPath = join(
+          backupDir.path,
+          'emotune_diary_backup_${_getFormattedDateTime()}.db',
+        );
 
         await File(dbPath).copy(backupPath);
+        await Share.shareXFiles(
+          [XFile(backupPath)],
+          text: 'EmoTune 일기 백업 파일',
+        );
 
         ScaffoldMessenger.of(this.context).showSnackBar(
           SnackBar(
-            content: Text('데이터베이스가 다운로드 폴더에 백업되었습니다'),
+            content: Text('백업 파일이 생성되었습니다'),
             backgroundColor: Colors.grey.shade600,
           ),
         );
       } catch (e) {
         debugPrint('Backup error: $e');
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(
+            content: Text('백업 중 오류가 발생했습니다: ${e.toString()}'),
+            backgroundColor: Colors.red,
+          ),
+        );
       }
     }
   }
 
-// Update restore method
+  // Update restore method
   Future<void> _restoreDatabase() async {
     bool? confirm = await showDialog<bool>(
       context: this.context,
@@ -1119,30 +1174,42 @@ class _EmotionDiaryState extends State<EmotionDiary> {
 
     if (confirm == true) {
       try {
-        final downloadPath = await _getDownloadPath();
-        final backupPath = join(downloadPath, 'emotune_diary_backup.db');
+        // 사용자가 백업 파일을 직접 선택 (앱 전용 폴더 또는 다른 위치의 .db 파일)
+        final picked = await FilePicker.platform.pickFiles(type: FileType.any);
+        final backupPath = picked?.files.single.path;
+        if (backupPath == null) return;
 
-        if (await File(backupPath).exists()) {
-          final dbPath = join(await getDatabasesPath(), 'diary.db');
-          await File(backupPath).copy(dbPath);
-          await _loadDiaryEntries();
-
-          ScaffoldMessenger.of(this.context).showSnackBar(
-            SnackBar(
-              content: Text('데이터베이스가 복원되었습니다'),
-              backgroundColor: Colors.grey.shade600,
-            ),
-          );
-        } else {
-          ScaffoldMessenger.of(this.context).showSnackBar(
-            SnackBar(
-              content: Text('백업 파일을 찾을 수 없습니다'),
-              backgroundColor: Colors.red,
-            ),
-          );
+        // 기존 데이터를 닫기 전에 일기 테이블이 있는 실제 DB 파일인지 확인
+        final checkDb = await openDatabase(backupPath, readOnly: true);
+        final tables = await checkDb.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='diaries'",
+        );
+        await checkDb.close();
+        if (tables.isEmpty) {
+          throw Exception('일기 백업 파일이 아닙니다');
         }
+
+        await _database.close();
+        final dbPath = join(await getDatabasesPath(), 'diary.db');
+
+        // File.copy는 기존 파일을 덮어씀
+        await File(backupPath).copy(dbPath);
+        await _initializeDatabase();
+
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(
+            content: Text('데이터베이스가 복원되었습니다'),
+            backgroundColor: Colors.grey.shade600,
+          ),
+        );
       } catch (e) {
-        print('Restore error: $e');
+        debugPrint('Restore error: $e');
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(
+            content: Text('복원 중 오류가 발생했습니다: ${e.toString()}'),
+            backgroundColor: Colors.red,
+          ),
+        );
       }
     }
   }
@@ -1196,92 +1263,45 @@ class DiaryWritePage extends StatelessWidget {
   }
 }
 
-// 기분 분석 클래스
-class MoodAnalyzer {
-  static double getMoodValue(String mood) {
-    switch (mood) {
-      case '매우 좋음':
-        return 2.0;
-      case '좋음':
-        return 1.0;
-      case '보통':
-        return 0.0;
-      case '나쁨':
-        return -1.0;
-      case '매우 나쁨':
-        return -2.0;
-      default:
-        return 0.0;
-    }
-  }
+// 경고 메시지 위젯 (심각도에 따라 색상만 달라지고, 레이아웃은 기존과 동일)
+Widget _buildMoodWarning(MoodAlert alert) {
+  final isSevere = alert.level == MoodAlertLevel.severe;
+  final accent = isSevere ? Colors.red : Colors.orange.shade800;
+  final background = isSevere ? Colors.red.shade50 : Colors.orange.shade50;
+  final border = isSevere ? Colors.red.shade200 : Colors.orange.shade200;
+  final title =
+      isSevere ? '급격한 기분 변화가 감지되었습니다' : '기분 변화가 감지되었습니다';
 
-  static bool hasSevereMoodChange(List<Map<String, dynamic>> diaries) {
-    if (diaries.length < 3) return false;
-
-    // Sort diaries by date
-    diaries.sort((a, b) => DateTime.parse(a['date'].toString())
-        .compareTo(DateTime.parse(b['date'].toString())));
-
-    // Convert to mood values
-    List<double> moodValues =
-        diaries.map((d) => getMoodValue(d['emotion'])).toList();
-
-    // Calculate moving average with window size 3
-    int windowSize = 3;
-    List<double> movingAverages = [];
-
-    for (int i = 0; i <= moodValues.length - windowSize; i++) {
-      double sum = 0;
-      for (int j = 0; j < windowSize; j++) {
-        sum += moodValues[i + j];
-      }
-      movingAverages.add(sum / windowSize);
-    }
-
-    // Check for significant deviations
-    double deviationThreshold =
-        1.5; // Alert if mood deviates more than 1.5 points
-
-    for (int i = windowSize - 1; i < moodValues.length; i++) {
-      double currentValue = moodValues[i];
-      double movingAvg = movingAverages[i - windowSize + 1];
-
-      // Check if current mood deviates significantly from moving average
-      if ((currentValue - movingAvg).abs() > deviationThreshold) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-}
-
-// 경고 메시지 위젯
-Widget _buildMoodWarning() {
   return Container(
     margin: EdgeInsets.all(8),
     padding: EdgeInsets.all(16),
     decoration: BoxDecoration(
-      color: Colors.red.shade50,
+      color: background,
       borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Colors.red.shade200),
+      border: Border.all(color: border),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(Icons.warning_amber, color: Colors.red),
+            Icon(Icons.warning_amber, color: accent),
             SizedBox(width: 8),
             Text(
-              '급격한 기분 변화가 감지되었습니다',
+              title,
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
-                color: Colors.red,
+                color: accent,
               ),
             ),
           ],
+        ),
+        SizedBox(height: 8),
+        // 판단 근거 (어떤 규칙에 걸렸는지)
+        Text(
+          alert.reasons.map((r) => '• $r').join('\n'),
+          style: TextStyle(fontSize: 14),
         ),
         SizedBox(height: 8),
         Text(
