@@ -17,6 +17,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({
       'dropbox_app_key': 'appkey',
       'dropbox_refresh_token': 'refresh',
+      'dropbox_scrivener_path': '/Apps/Scrivener/Diary.scriv',
     });
   });
 
@@ -32,7 +33,7 @@ void main() {
         case '/2/files/list_folder':
           expect(req.headers['Authorization'], 'Bearer tok');
           expect(jsonDecode(req.body)['path'],
-              '/Apps/Scrivener/With Bipolar.scriv/Files/Data');
+              '/Apps/Scrivener/Diary.scriv/Files/Data');
           return _json({
             'entries': [
               {'.tag': 'folder', 'name': 'A'},
@@ -158,6 +159,20 @@ void main() {
     await sync.saveProjectPath(' Apps/Scrivener/Other.scriv/ ');
     expect(await sync.readProjectPath(), '/Apps/Scrivener/Other.scriv');
     await sync.saveProjectPath('');
-    expect(await sync.readProjectPath(), DropboxSync.defaultProjectPath);
+    expect(await sync.readProjectPath(), '');
+  });
+
+  test('프로젝트 경로가 없으면 입력 안내', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'dropbox_app_key': 'appkey',
+      'dropbox_refresh_token': 'refresh',
+    });
+    final client = MockClient(
+        (req) async => _json({'access_token': 'tok', 'expires_in': 14400}));
+    expect(
+      DropboxSync(client: client).fetchDiaryEntries(),
+      throwsA(isA<DropboxSyncException>()
+          .having((e) => e.message, 'message', contains('경로를 입력'))),
+    );
   });
 }

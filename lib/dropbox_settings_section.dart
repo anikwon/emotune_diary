@@ -167,7 +167,7 @@ class _DropboxSettingsSectionState extends State<DropboxSettingsSection> {
           enableSuggestions: false,
           decoration: const InputDecoration(
             labelText: 'Dropbox 안의 Scrivener 프로젝트 경로',
-            hintText: DropboxSync.defaultProjectPath,
+            hintText: DropboxSync.examplePath,
             border: OutlineInputBorder(),
           ),
         ),

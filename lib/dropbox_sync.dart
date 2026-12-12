@@ -29,7 +29,8 @@ class DropboxSync {
   final FlutterSecureStorage _storage;
   final http.Client _client;
 
-  static const String defaultProjectPath = '/Apps/Scrivener/With Bipolar.scriv';
+  /// 경로 입력칸에 보여 줄 예시 (기본값은 없음: 사용자마다 프로젝트 이름이 다름)
+  static const String examplePath = '/Apps/Scrivener/내 일기.scriv';
 
   static const _kAppKey = 'dropbox_app_key';
   static const _kRefreshToken = 'dropbox_refresh_token';
@@ -55,8 +56,9 @@ class DropboxSync {
 
   Future<bool> isConnected() async => (await _readTrimmed(_kRefreshToken)) != null;
 
+  /// 저장된 Scrivener 프로젝트 경로. 없으면 빈 문자열
   Future<String> readProjectPath() async =>
-      (await _readTrimmed(_kProjectPath)) ?? defaultProjectPath;
+      (await _readTrimmed(_kProjectPath)) ?? '';
 
   Future<void> saveProjectPath(String path) {
     var p = path.trim();
@@ -214,7 +216,12 @@ class DropboxSync {
   }
 
   Future<_DropboxFile> _findLatestContentRtf() async {
-    final dataPath = '${await readProjectPath()}/Files/Data';
+    final projectPath = await readProjectPath();
+    if (projectPath.isEmpty) {
+      throw const DropboxSyncException(
+          '설정에서 Dropbox 안의 Scrivener 프로젝트 경로를 입력해 주세요.');
+    }
+    final dataPath = '$projectPath/Files/Data';
     _DropboxFile? latest;
 
     var body = await _rpc('files/list_folder', {
