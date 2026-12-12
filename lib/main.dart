@@ -22,6 +22,7 @@ import 'package:emotune_diary/settings_page.dart';
 import 'package:emotune_diary/energy_icon.dart';
 import 'package:emotune_diary/diary_dialogs.dart';
 import 'package:emotune_diary/home_layout.dart';
+import 'package:emotune_diary/download_saver.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1146,7 +1147,10 @@ class _EmotionDiaryState extends State<EmotionDiary> {
       context: this.context,
       builder: (context) => AlertDialog(
         title: Text('일기 내보내기'),
-        content: Text('모든 일기를 텍스트 파일로 내보내시겠습니까?'),
+        content: Text(DownloadSaver.isSupported
+            ? '모든 일기를 텍스트 파일로 휴대폰의 다운로드 폴더에 저장하시겠습니까?\n\n'
+                '다운로드 폴더는 파일 관리자 등 다른 앱에서도 볼 수 있습니다.'
+            : '모든 일기를 텍스트 파일로 내보내시겠습니까?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -1184,27 +1188,60 @@ class _EmotionDiaryState extends State<EmotionDiary> {
         buffer.writeln('\n${'-' * 40}\n');
       }
 
-      // 앱 전용 저장소에 저장 (외부 공용 폴더에 두지 않음)
-      final docsDir = await getApplicationDocumentsDirectory();
-      final fileName = 'emotune_diary_${_getFormattedDateTime()}.txt';
-      final file = File(join(docsDir.path, fileName));
-
-      // Write with UTF-8 encoding
-      await file.writeAsString(
-        buffer.toString(),
-        encoding: utf8,
+      await _saveExportFile(
+        fileName: 'emotune_diary_${_getFormattedDateTime()}.txt',
+        bytes: utf8.encode(buffer.toString()), // 한글이 깨지지 않도록 UTF-8
+        mimeType: 'text/plain',
+        shareText: 'EmoTune 일기 내보내기',
+        doneMessage: '일기를 저장했습니다',
       );
+    }
+  }
 
-      // 저장된 파일을 공유 시트로 열어 사용자가 원하는 곳에 보관하도록 함
-      await Share.shareXFiles(
-        [XFile(file.path)],
-        text: 'EmoTune 일기 내보내기',
-      );
-
+  /// 내보내기·백업 파일 저장 (공통).
+  ///
+  /// - Android: 휴대폰의 기본 다운로드(Download) 폴더에 저장하고 저장 위치를 알려줌
+  /// - 그 외(iOS 등 다운로드 폴더가 없는 기기): 앱 전용 폴더에 저장한 뒤 공유 창을 띄움
+  Future<void> _saveExportFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    required String shareText,
+    required String doneMessage,
+  }) async {
+    try {
+      final String message;
+      if (DownloadSaver.isSupported) {
+        final savedPath = await DownloadSaver.save(
+          fileName: fileName,
+          bytes: bytes,
+          mimeType: mimeType,
+        );
+        message = '$doneMessage\n위치: $savedPath';
+      } else {
+        final docsDir = await getApplicationDocumentsDirectory();
+        final file = File(join(docsDir.path, fileName));
+        await file.writeAsBytes(bytes);
+        await Share.shareXFiles([XFile(file.path)], text: shareText);
+        message = doneMessage;
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(this.context).showSnackBar(
         SnackBar(
-          content: Text('일기 파일을 생성했습니다'),
+          content: Text(message),
           backgroundColor: Colors.grey.shade600,
+          duration: Duration(seconds: 4),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Save file error: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text(e is DownloadSaveException
+              ? e.message
+              : '파일 저장 중 오류가 발생했습니다: $e'),
+          backgroundColor: Colors.red,
         ),
       );
     }
@@ -1306,7 +1343,11 @@ class _EmotionDiaryState extends State<EmotionDiary> {
       context: this.context,
       builder: (context) => AlertDialog(
         title: Text('백업'),
-        content: Text('데이터베이스를 백업하시겠습니까?'),
+        content: Text(DownloadSaver.isSupported
+            ? '일기 데이터를 백업 파일(.db)로 휴대폰의 다운로드 폴더에 저장하시겠습니까?\n\n'
+                '다운로드 폴더는 파일 관리자 등 다른 앱에서도 볼 수 있습니다. '
+                '복원할 때 이 파일을 선택하면 됩니다.'
+            : '데이터베이스를 백업하시겠습니까?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -1321,39 +1362,31 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     );
 
     if (confirm == true) {
+      final Uint8List bytes;
       try {
+        // 현재 DB 파일 내용을 그대로 읽어 백업 파일로 저장
         final dbPath = join(await getDatabasesPath(), 'diary.db');
-
-        // 앱 전용 저장소의 backups 폴더에 복사 후 공유 시트로 보관 위치 선택
-        final docsDir = await getApplicationDocumentsDirectory();
-        final backupDir = Directory(join(docsDir.path, 'backups'));
-        await backupDir.create(recursive: true);
-        final backupPath = join(
-          backupDir.path,
-          'emotune_diary_backup_${_getFormattedDateTime()}.db',
-        );
-
-        await File(dbPath).copy(backupPath);
-        await Share.shareXFiles(
-          [XFile(backupPath)],
-          text: 'EmoTune 일기 백업 파일',
-        );
-
-        ScaffoldMessenger.of(this.context).showSnackBar(
-          SnackBar(
-            content: Text('백업 파일이 생성되었습니다'),
-            backgroundColor: Colors.grey.shade600,
-          ),
-        );
+        bytes = await File(dbPath).readAsBytes();
       } catch (e) {
         debugPrint('Backup error: $e');
+        if (!mounted) return;
         ScaffoldMessenger.of(this.context).showSnackBar(
           SnackBar(
             content: Text('백업 중 오류가 발생했습니다: ${e.toString()}'),
             backgroundColor: Colors.red,
           ),
         );
+        return;
       }
+
+      await _saveExportFile(
+        fileName: 'emotune_diary_backup_${_getFormattedDateTime()}.db',
+        bytes: bytes,
+        // 형식이 정해지지 않은 파일로 저장해야 시스템이 확장자(.db)를 바꾸지 않음
+        mimeType: 'application/octet-stream',
+        shareText: 'EmoTune 일기 백업 파일',
+        doneMessage: '백업 파일을 저장했습니다',
+      );
     }
   }
 
