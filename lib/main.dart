@@ -14,6 +14,14 @@ import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:emotune_diary/mood_analyzer.dart';
+import 'package:emotune_diary/ai_mood_service.dart';
+import 'package:emotune_diary/api_key_store.dart';
+import 'package:emotune_diary/energy_scale.dart';
+import 'package:emotune_diary/privacy_notice.dart';
+import 'package:emotune_diary/settings_page.dart';
+import 'package:emotune_diary/energy_icon.dart';
+import 'package:emotune_diary/diary_dialogs.dart';
+import 'package:emotune_diary/home_layout.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -81,11 +89,15 @@ class _EmotionDiaryState extends State<EmotionDiary> {
   CalendarFormat _calendarFormat = CalendarFormat.month;
   late ScrollController _scrollController;
   final double diaryCardHeight = 200.0;
+  // AI 기록 카드에 추가되는 점수 줄 높이. 카드 전체 높이가 같도록 본문 영역에서 이만큼 뺌
+  // (_scrollToSelectedDay가 카드 높이를 고정값으로 계산하기 때문)
+  static const double _aiBadgeHeight = 16.0;
   final AudioPlayer _audioPlayer = AudioPlayer();
   MoodAlert? _moodAlert;
 
-  // 에너지 수준 선택지 (추가/수정 공통)
-  static const List<String> _moodOptions = MoodAnalyzer.energyLevels;
+  // AI 자동 분석 (일기 본문 → 에너지/기분 1~10)
+  final AiMoodService _aiService = AiMoodService();
+  final ApiKeyStore _keyStore = ApiKeyStore();
 
   @override
   void initState() {
@@ -107,9 +119,14 @@ class _EmotionDiaryState extends State<EmotionDiary> {
       final dbPath = join(await getDatabasesPath(), 'diary.db');
       _database = await openDatabase(
         dbPath,
+        // 테이블 구조
+        // - emotion: 5단계 에너지 이름 (직접 기록·AI 기록 모두 채움. 달력 아이콘과 변동 경고에 사용)
+        // - energy, mood: AI가 준 1~10 정수 (직접 기록이면 NULL)
+        // - source: 'manual'(직접 기록) 또는 'ai'(AI 자동 기록)
         onCreate: (db, version) {
           return db.execute(
-            "CREATE TABLE diaries(id INTEGER PRIMARY KEY, date TEXT, content TEXT, emotion TEXT)",
+            "CREATE TABLE diaries(id INTEGER PRIMARY KEY, date TEXT, content TEXT, emotion TEXT, "
+            "energy INTEGER, mood INTEGER, source TEXT NOT NULL DEFAULT '${EntrySource.manual}')",
           );
         },
         // v2: 기분(좋음/나쁨) → 에너지 수준(높음/낮음) 이름 변경.
@@ -125,8 +142,16 @@ class _EmotionDiaryState extends State<EmotionDiary> {
               );
             }
           }
+          // v3: AI 자동 기록용 컬럼 추가. 기존 기록은 모두 직접 기록(manual)으로 간주
+          if (oldVersion < 3) {
+            await db.execute('ALTER TABLE diaries ADD COLUMN energy INTEGER');
+            await db.execute('ALTER TABLE diaries ADD COLUMN mood INTEGER');
+            await db.execute(
+              "ALTER TABLE diaries ADD COLUMN source TEXT NOT NULL DEFAULT '${EntrySource.manual}'",
+            );
+          }
         },
-        version: 2,
+        version: 3,
       );
       await _loadDiaryEntries();
     } catch (e) {
@@ -175,26 +200,232 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     await _audioPlayer.play(AssetSource('sounds/click.mp3'));
   }
 
-  Future<void> _addOrUpdateDiary() async {
+  /// 직접 기록 저장: 에너지는 사용자가 고른 5단계, 기분은 AI가 본문을 읽고 매긴 1~10 값.
+  ///
+  /// - API 키가 있으면 저장 전에 본문을 AI로 보내 기분 점수를 받아옵니다
+  ///   (사용자가 고른 에너지는 그대로 두고, AI 결과 중 기분만 사용).
+  /// - 키가 없거나 분석에 실패해도 일기는 저장합니다(기분만 비어 있음).
+  ///   직접 기록은 간단해야 하므로 AI 실패 때문에 저장이 막히지 않게 합니다.
+  ///
+  /// [DiaryWritePage.onSave] 형식에 맞춰, 실패 시 오류 문구를 / 성공 시 null을 돌려줍니다.
+  Future<String?> _addOrUpdateDiary() async {
+    int? mood;
+    String? moodWarning;
+    if (await _keyStore.hasKey() && _contentController.text.trim().isNotEmpty) {
+      try {
+        mood = (await _aiService.analyze(_contentController.text)).mood;
+      } on AiAnalysisException catch (e) {
+        moodWarning = '기분 분석은 실패해 에너지만 저장했습니다: ${e.message}';
+      }
+    }
+
     await _database.insert(
       'diaries',
       {
         'date': _selectedDay.toString(),
         'content': _contentController.text,
         'emotion': _selectedEmotion,
+        'mood': mood,
+        'source': EntrySource.manual,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
     await _playClickSound(); // 클릭 사운드 재생
     _loadDiaryEntries();
+
+    // 저장은 성공했으므로 작성 화면은 닫히고, 기분 분석 실패만 알림으로 안내
+    if (moodWarning != null && mounted) {
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text(moodWarning),
+          backgroundColor: Colors.orange.shade700,
+        ),
+      );
+    }
+    return null;
   }
 
-  Future<void> _updateDiaryContent(int id, String emotion) async {
+  /// 기존 일기를 AI로 분석해 기분 점수를 채우거나 다시 매깁니다.
+  ///
+  /// - '빈 것만': 기분 값이 없는 일기만 분석
+  /// - '전체 다시': 이미 점수가 있는 일기도 다시 분석 (AI 지시문을 고친 뒤 기존 점수를 새 기준으로 맞출 때)
+  ///   AI 자동 기록이면 에너지 점수도 새 결과로 바꾸고, 직접 기록은 에너지를 건드리지 않습니다.
+  ///
+  /// 여러 편의 본문이 한꺼번에 외부로 전송되므로, 몇 개를 보낼지 알려주고
+  /// 사용자가 확인한 경우에만 실행합니다. 하나라도 실패하면 거기서 멈춥니다
+  /// (이미 처리한 값은 유지되므로 '빈 것만'을 다시 실행하면 남은 것만 이어서 분석).
+  Future<void> _backfillMood() async {
+    if (!await _keyStore.hasKey()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text('메뉴 > 설정에서 Anthropic API 키를 먼저 입력해 주세요.'),
+          backgroundColor: Colors.grey.shade600,
+        ),
+      );
+      return;
+    }
+
+    // 본문이 있는 일기 전체와, 그중 기분 값이 없는 일기
+    final allRows = await _database.query(
+      'diaries',
+      columns: ['id', 'content', 'mood', 'source'],
+      where: "TRIM(content) != ''",
+      orderBy: 'date ASC',
+    );
+    final missingRows = allRows.where((r) => r['mood'] == null).toList();
+    if (!mounted) return;
+    if (allRows.isEmpty) {
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text('분석할 일기(본문이 있는 일기)가 없습니다.'),
+          backgroundColor: Colors.grey.shade600,
+        ),
+      );
+      return;
+    }
+
+    // 어떤 일기를 보낼지 선택 (null = 취소)
+    final rows = await showDialog<List<Map<String, Object?>>>(
+      context: this.context,
+      builder: (context) => AlertDialog(
+        title: Text('기존 일기 기분 분석'),
+        content: Text(
+          '선택한 일기들의 본문을 Anthropic API로 보내 기분 점수(1~10)를 받아옵니다.\n\n'
+          '• 빈 것만: 기분 값이 없는 일기 ${missingRows.length}개\n'
+          '• 전체 다시: 본문이 있는 일기 ${allRows.length}개 (기존 점수를 새 기준으로 다시 매김)\n\n'
+          '직접 고른 에너지는 바뀌지 않으며, 받아온 점수만 기기에 저장됩니다.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('취소'),
+          ),
+          if (missingRows.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.pop(context, missingRows),
+              child: Text('빈 것만'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, allRows),
+            child: Text('전체 다시'),
+          ),
+        ],
+      ),
+    );
+    if (rows == null || !mounted) return;
+
+    // 진행 상황 표시 (닫기 불가 다이얼로그)
+    final progress = ValueNotifier<int>(0);
+    showDialog(
+      context: this.context,
+      barrierDismissible: false,
+      builder: (context) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: ValueListenableBuilder<int>(
+            valueListenable: progress,
+            builder: (context, done, _) => Row(
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(width: 20),
+                Text('분석 중... $done / ${rows.length}'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    String? error;
+    for (final row in rows) {
+      try {
+        final result = await _aiService.analyze(row['content'] as String);
+        final isAiEntry = row['source'] == EntrySource.ai;
+        await _database.update(
+          'diaries',
+          {
+            'mood': result.mood,
+            // AI 자동 기록은 에너지도 AI가 매긴 값이므로 새 결과로 함께 갱신
+            if (isAiEntry) ...{
+              'energy': result.energy,
+              'emotion': EnergyScale.energyLevelFromScore(result.energy),
+            },
+          },
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+        progress.value++;
+      } on AiAnalysisException catch (e) {
+        error = e.message;
+        break;
+      }
+    }
+
+    if (!mounted) return;
+    Navigator.of(this.context, rootNavigator: true).pop(); // 진행 다이얼로그 닫기
+    final done = progress.value;
+    progress.dispose();
+    await _loadDiaryEntries();
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(this.context).showSnackBar(
+      SnackBar(
+        content: Text(error == null
+            ? '일기 $done개의 기분 분석을 마쳤습니다.'
+            : '$done개 분석 후 중단했습니다: $error'),
+        backgroundColor:
+            error == null ? Colors.grey.shade600 : Colors.orange.shade700,
+      ),
+    );
+  }
+
+  /// AI 자동 기록 저장: 일기 본문을 AI로 분석해 에너지/기분(1~10)을 함께 저장
+  ///
+  /// 이때만 일기 본문이 외부(Anthropic API)로 전송됩니다.
+  /// 분석에 실패하면 아무것도 저장하지 않고 오류 문구를 돌려줍니다
+  /// (작성 화면이 닫히지 않으므로 쓴 글은 사라지지 않음).
+  Future<String?> _addDiaryWithAi() async {
+    final AiMoodResult result;
+    try {
+      result = await _aiService.analyze(_contentController.text);
+    } on AiAnalysisException catch (e) {
+      return e.message;
+    }
+
+    await _database.insert(
+      'diaries',
+      {
+        'date': _selectedDay.toString(),
+        'content': _contentController.text,
+        // 달력 아이콘·변동 경고는 5단계 기준이므로 AI 에너지 점수를 5단계로 변환해 함께 저장
+        'emotion': EnergyScale.energyLevelFromScore(result.energy),
+        'energy': result.energy,
+        'mood': result.mood,
+        'source': EntrySource.ai,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await _playClickSound();
+    _loadDiaryEntries();
+    return null;
+  }
+
+  /// 일기 수정 저장.
+  ///
+  /// [switchToManual]이 true면(AI 기록의 에너지를 사용자가 직접 바꾼 경우)
+  /// AI 에너지 점수를 지우고 직접 기록으로 전환합니다. 기분 점수는 그대로 둡니다.
+  Future<void> _updateDiaryContent(int id, String emotion,
+      {bool switchToManual = false}) async {
     await _database.update(
       'diaries',
       {
         'content': _contentController.text,
         'emotion': emotion,
+        if (switchToManual) ...{
+          'energy': null,
+          'source': EntrySource.manual,
+        },
       },
       where: 'id = ?',
       whereArgs: [id],
@@ -239,52 +470,48 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     super.dispose();
   }
 
-  // 에너지 수준 → 배터리 아이콘.
-  // 칸 수를 1·2·3·5·가득으로 건너뛰어 작은 크기에서도 구분되게 함
-  IconData _getEmotionIcon(String emotion) {
-    switch (MoodAnalyzer.normalizeEmotion(emotion)) {
-      case '매우 높음':
-        return Icons.battery_full;
-      case '높음':
-        return Icons.battery_5_bar;
-      case '보통':
-        return Icons.battery_3_bar;
-      case '낮음':
-        return Icons.battery_2_bar;
-      case '매우 낮음':
-        return Icons.battery_1_bar;
-      default:
-        return Icons.battery_3_bar;
-    }
-  }
+  /// 카드에 AI 점수 줄을 표시하는지 (카드 높이 계산에도 사용)
+  bool _hasScoreLine(Map<String, dynamic> diary) => diary['mood'] != null;
 
-  // 에너지 수준 → 아이콘 색 (휴대폰 배터리 표시처럼 초록 → 빨강)
-  Color _getEmotionColor(String emotion) {
-    switch (MoodAnalyzer.normalizeEmotion(emotion)) {
-      case '매우 높음':
-        return Colors.green.shade700;
-      case '높음':
-        return Colors.lightGreen.shade600;
-      case '보통':
-        return Colors.amber.shade700;
-      case '낮음':
-        return Colors.orange.shade700;
-      case '매우 낮음':
-        return Colors.red.shade600;
-      default:
-        return Colors.grey;
-    }
-  }
+  // 일기 카드 오른쪽 위 표시.
+  // 공통: 배터리 아이콘 + 5단계 에너지 이름
+  // 기분 점수가 있으면 아래 줄에 AI 점수 표시
+  //   - AI 자동 기록: 'AI · 에너지 7 · 기분 6'
+  //   - 직접 기록:    'AI · 기분 6' (에너지는 사용자가 고른 값)
+  Widget _buildEntryBadge(Map<String, dynamic> diary) {
+    final emotion = diary['emotion'] as String;
+    final isAi = diary['source'] == EntrySource.ai;
+    final hasScoreLine = _hasScoreLine(diary);
 
-  // 배터리 아이콘은 세로형이라 가로로 눕혀서 표시
-  Widget _buildEnergyIcon(String emotion, {double size = 24}) {
-    return RotatedBox(
-      quarterTurns: 1,
-      child: Icon(
-        _getEmotionIcon(emotion),
-        size: size,
-        color: _getEmotionColor(emotion),
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            EnergyIcon(emotion),
+            SizedBox(width: 8),
+            Text(emotion),
+          ],
+        ),
+        if (hasScoreLine)
+          SizedBox(
+            height: _aiBadgeHeight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.auto_awesome, size: 12, color: Colors.blueGrey),
+                SizedBox(width: 4),
+                Text(
+                  isAi
+                      ? 'AI · 에너지 ${diary['energy']} · 기분 ${diary['mood']}'
+                      : 'AI · 기분 ${diary['mood']}',
+                  style: TextStyle(fontSize: 11, color: Colors.blueGrey),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -307,15 +534,9 @@ class _EmotionDiaryState extends State<EmotionDiary> {
           onSelected: (value) async {
             switch (value) {
               case '그래프':
-                final now = DateTime.now();
-                final thirtyDaysAgo = now.subtract(Duration(days: 30));
-
-                final diaries = await _database.query(
-                  'diaries',
-                  where: 'date > ?',
-                  whereArgs: [thirtyDaysAgo.toIso8601String()],
-                  orderBy: 'date ASC',
-                );
+                // 기간(주/월) 필터링과 날짜별 평균은 그래프 쪽(DailyAggregator)에서 처리
+                final diaries =
+                    await _database.query('diaries', orderBy: 'date ASC');
 
                 if (context.mounted) {
                   showDialog(
@@ -358,6 +579,15 @@ class _EmotionDiaryState extends State<EmotionDiary> {
               case '유용한 링크':
                 _showLinksDialog(context);
                 break;
+              case '기분 분석':
+                _backfillMood();
+                break;
+              case '설정':
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => SettingsPage()),
+                );
+                break;
               case '정보':
                 showDialog(
                   context: context,
@@ -380,7 +610,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                       ),
                       SizedBox(height: 8),
                       Text(
-                        '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 이 앱은 외부 저장소에 데이터를 저장하지 않습니다.',
+                        '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 이 앱은 외부 저장소에 데이터를 저장하지 않습니다.\n* API 키를 입력한 경우에만 기분·에너지 분석을 위해 일기 본문이 Anthropic API로 전송됩니다.',
                         style: TextStyle(fontSize: 14),
                       ),
                       SizedBox(height: 12),
@@ -415,7 +645,20 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                     color: Colors.grey.shade600,
                   ),
                   SizedBox(width: 8),
-                  Text('에너지 수준 그래프'),
+                  Text('에너지·기분 그래프'),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: '기분 분석',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.auto_awesome,
+                    color: Colors.grey.shade600,
+                  ),
+                  SizedBox(width: 8),
+                  Text('기존 일기 기분 분석'),
                 ],
               ),
             ),
@@ -457,6 +700,19 @@ class _EmotionDiaryState extends State<EmotionDiary> {
               ),
             ),
             PopupMenuItem<String>(
+              value: '설정',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.settings,
+                    color: Colors.grey.shade600,
+                  ),
+                  SizedBox(width: 8),
+                  Text('설정'),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
               value: '정보',
               child: Row(
                 children: [
@@ -491,211 +747,210 @@ class _EmotionDiaryState extends State<EmotionDiary> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.grey.withOpacity(0.3),
-                  spreadRadius: 1,
-                  blurRadius: 5,
-                  offset: Offset(0, 3),
-                ),
-              ],
+      // 세로/가로 화면 배치는 HomeLayout이 담당 (가로 화면 레이아웃 깨짐 방지)
+      body: HomeLayout(
+        calendar: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.grey.withOpacity(0.3),
+                spreadRadius: 1,
+                blurRadius: 5,
+                offset: Offset(0, 3),
+              ),
+            ],
+          ),
+          padding: EdgeInsets.only(bottom: 10),
+          child: TableCalendar(
+            locale: 'ko_KR',
+            firstDay: DateTime.utc(2000, 1, 1),
+            lastDay: DateTime.utc(2100, 12, 31),
+            focusedDay: _focusedDay,
+            calendarFormat: _calendarFormat,
+            availableCalendarFormats: const {
+              CalendarFormat.month: '월',
+              CalendarFormat.twoWeeks: '2주',
+              CalendarFormat.week: '1주',
+            },
+            calendarStyle: CalendarStyle(
+              todayDecoration: BoxDecoration(
+                color: Colors.grey.shade400,
+                shape: BoxShape.circle,
+              ),
+              selectedDecoration: BoxDecoration(
+                color: Colors.grey.shade600,
+                shape: BoxShape.circle,
+              ),
+              todayTextStyle: TextStyle(color: Colors.white),
+              selectedTextStyle: TextStyle(color: Colors.white),
+              markersAlignment: Alignment.bottomCenter,
+              markerDecoration: BoxDecoration(
+                color: Colors.black54,
+                shape: BoxShape.circle,
+              ),
+              markerSize: 6.0,
+              markersMaxCount: 1,
+              outsideDaysVisible: true, // Show days outside current month
+              cellMargin: EdgeInsets.all(6),
+              markersOffset: PositionedOffset(bottom: 7),
             ),
-            padding: EdgeInsets.only(bottom: 10),
-            child: TableCalendar(
-              locale: 'ko_KR',
-              firstDay: DateTime.utc(2000, 1, 1),
-              lastDay: DateTime.utc(2100, 12, 31),
-              focusedDay: _focusedDay,
-              calendarFormat: _calendarFormat,
-              availableCalendarFormats: const {
-                CalendarFormat.month: '월',
-                CalendarFormat.twoWeeks: '2주',
-                CalendarFormat.week: '1주',
-              },
-              calendarStyle: CalendarStyle(
-                todayDecoration: BoxDecoration(
-                  color: Colors.grey.shade400,
-                  shape: BoxShape.circle,
-                ),
-                selectedDecoration: BoxDecoration(
-                  color: Colors.grey.shade600,
-                  shape: BoxShape.circle,
-                ),
-                todayTextStyle: TextStyle(color: Colors.white),
-                selectedTextStyle: TextStyle(color: Colors.white),
-                markersAlignment: Alignment.bottomCenter,
-                markerDecoration: BoxDecoration(
-                  color: Colors.black54,
-                  shape: BoxShape.circle,
-                ),
-                markerSize: 6.0,
-                markersMaxCount: 1,
-                outsideDaysVisible: true, // Show days outside current month
-                cellMargin: EdgeInsets.all(6),
-                markersOffset: PositionedOffset(bottom: 7),
-              ),
-              daysOfWeekHeight: 24,
-              rowHeight: 40,
-              selectedDayPredicate: (day) {
-                return isSameDay(_selectedDay, day);
-              },
-              onDaySelected: (selectedDay, focusedDay) {
-                setState(() {
-                  _selectedDay = selectedDay;
-                  _focusedDay = focusedDay;
-                });
-                _scrollToSelectedDay(selectedDay);
-              },
-              onFormatChanged: (format) {
-                setState(() {
-                  _calendarFormat = format;
-                });
-              },
-              eventLoader: (day) {
-                return _getDiariesForDay(day);
-              },
-              calendarBuilders: CalendarBuilders(
-                headerTitleBuilder: (context, day) {
-                  return Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      DropdownButton<DateTime>(
-                        value: DateTime(day.year, day.month),
-                        items: List.generate(12, (index) {
-                          final month = DateTime(day.year, index + 1);
-                          return DropdownMenuItem(
-                            value: month,
-                            child: Text('${month.year}년 ${month.month}월'),
-                          );
-                        }),
-                        onChanged: (date) {
-                          if (date != null) {
-                            setState(() {
-                              _focusedDay = date;
-                            });
-                          }
-                        },
-                        underline: Container(), // Remove underline
-                        style: TextStyle(
-                          color: Colors.black,
-                          fontSize: 17,
-                        ),
+            daysOfWeekHeight: 24,
+            rowHeight: 40,
+            selectedDayPredicate: (day) {
+              return isSameDay(_selectedDay, day);
+            },
+            onDaySelected: (selectedDay, focusedDay) {
+              setState(() {
+                _selectedDay = selectedDay;
+                _focusedDay = focusedDay;
+              });
+              _scrollToSelectedDay(selectedDay);
+            },
+            onFormatChanged: (format) {
+              setState(() {
+                _calendarFormat = format;
+              });
+            },
+            eventLoader: (day) {
+              return _getDiariesForDay(day);
+            },
+            calendarBuilders: CalendarBuilders(
+              headerTitleBuilder: (context, day) {
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    DropdownButton<DateTime>(
+                      value: DateTime(day.year, day.month),
+                      items: List.generate(12, (index) {
+                        final month = DateTime(day.year, index + 1);
+                        return DropdownMenuItem(
+                          value: month,
+                          child: Text('${month.year}년 ${month.month}월'),
+                        );
+                      }),
+                      onChanged: (date) {
+                        if (date != null) {
+                          setState(() {
+                            _focusedDay = date;
+                          });
+                        }
+                      },
+                      underline: Container(), // Remove underline
+                      style: TextStyle(
+                        color: Colors.black,
+                        fontSize: 17,
                       ),
-                    ],
+                    ),
+                  ],
+                );
+              },
+              markerBuilder: (context, date, events) {
+                if (events.isNotEmpty) {
+                  return Container(
+                    margin: const EdgeInsets.only(
+                        top: 4), // Add margin to prevent cutoff
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.black54,
+                    ),
+                    width: 6.0,
+                    height: 6.0,
                   );
-                },
-                markerBuilder: (context, date, events) {
-                  if (events.isNotEmpty) {
-                    return Container(
-                      margin: const EdgeInsets.only(
-                          top: 4), // Add margin to prevent cutoff
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.black54,
-                      ),
-                      width: 6.0,
-                      height: 6.0,
-                    );
-                  }
-                  return SizedBox.shrink();
-                },
-              ),
+                }
+                return SizedBox.shrink();
+              },
             ),
           ),
-          SizedBox(height: 10),
-          (_moodAlert != null && _moodAlert!.isActive)
-              ? _buildMoodWarning(_moodAlert!)
-              : SizedBox.shrink(),
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              itemCount: _sortedDates.length,
-              itemBuilder: (context, index) {
-                final date = _sortedDates[index];
-                final diaries = _getDiariesForDay(date);
-                return Dismissible(
-                  key: Key(diaries[0]['id'].toString()),
-                  direction: DismissDirection.endToStart,
-                  background: Container(
-                    alignment: Alignment.centerRight,
-                    padding: EdgeInsets.symmetric(horizontal: 20),
-                    color: Colors.grey.shade400,
-                    child: Text('삭제',
-                        style: TextStyle(fontSize: 20, color: Colors.white)),
-                  ),
-                  onDismissed: (direction) {
-                    _deleteDiary(diaries[0]['id']);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(8.0),
-                    child: GestureDetector(
-                      onTap: () =>
-                          _showEditDiaryDialog(context, diaries[0]['id'], date),
-                      child: Card(
-                        color: Colors.grey.shade200,
-                        child: Padding(
-                          padding: const EdgeInsets.all(16.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
+        ),
+        warning: (_moodAlert != null && _moodAlert!.isActive)
+            ? _buildMoodWarning(_moodAlert!)
+            : null,
+        list: ListView.builder(
+          controller: _scrollController,
+          itemCount: _sortedDates.length,
+          itemBuilder: (context, index) {
+            final date = _sortedDates[index];
+            final diaries = _getDiariesForDay(date);
+            return Dismissible(
+              key: Key(diaries[0]['id'].toString()),
+              direction: DismissDirection.endToStart,
+              background: Container(
+                alignment: Alignment.centerRight,
+                padding: EdgeInsets.symmetric(horizontal: 20),
+                color: Colors.grey.shade400,
+                child: Text('삭제',
+                    style: TextStyle(fontSize: 20, color: Colors.white)),
+              ),
+              onDismissed: (direction) {
+                _deleteDiary(diaries[0]['id']);
+              },
+              child: Padding(
+                padding: const EdgeInsets.all(8.0),
+                child: GestureDetector(
+                  onTap: () =>
+                      _showEditDiaryDialog(context, diaries[0]['id'], date),
+                  child: Card(
+                    color: Colors.grey.shade200,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    '${date.year}년 ${date.month}월 ${date.day}일',
-                                    style: TextStyle(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w400),
-                                  ),
-                                  if (diaries.isNotEmpty)
-                                    Row(
-                                      children: [
-                                        _buildEnergyIcon(
-                                            diaries[0]['emotion']),
-                                        SizedBox(width: 8),
-                                        Text(diaries[0]['emotion']),
-                                      ],
-                                    ),
-                                ],
-                              ),
-                              SizedBox(height: 12),
-                              SizedBox(
-                                height: diaryCardHeight - 70,
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: SingleChildScrollView(
-                                        child: Text(
-                                          diaries[0]['content'],
-                                          style: GoogleFonts.nanumMyeongjo(
-                                            fontSize: 14,
-                                            height: 1.5,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                              // 좁은 화면·큰 글꼴에서 오른쪽 에너지 표시와 겹쳐 넘치지 않도록
+                              // 날짜는 남은 폭만 쓰고, 모자라면 '…'로 줄임
+                              Flexible(
+                                child: Text(
+                                  '${date.year}년 ${date.month}월 ${date.day}일',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w400),
                                 ),
                               ),
+                              SizedBox(width: 8),
+                              if (diaries.isNotEmpty)
+                                _buildEntryBadge(diaries[0]),
                             ],
                           ),
-                        ),
+                          SizedBox(height: 12),
+                          SizedBox(
+                            height: diaryCardHeight -
+                                70 -
+                                (_hasScoreLine(diaries[0])
+                                    ? _aiBadgeHeight
+                                    : 0),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    child: Text(
+                                      diaries[0]['content'],
+                                      style: GoogleFonts.nanumMyeongjo(
+                                        fontSize: 14,
+                                        height: 1.5,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                );
-              },
-            ),
-          ),
-        ],
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -719,7 +974,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     }
   }
 
-  void _showAddDiaryDialog(BuildContext context) {
+  Future<void> _showAddDiaryDialog(BuildContext context) async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final selectedDate =
@@ -755,161 +1010,107 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     _contentController.clear();
     _selectedEmotion = '보통';
 
-    showDialog(
+    final pick = await showDialog<EnergyPick>(
       context: context,
-      builder: (context) {
-        return StatefulBuilder(builder: (context, setState) {
-          return AlertDialog(
-            title: Text('오늘의 에너지'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: _moodOptions.map((level) {
-                return RadioListTile<String>(
-                  title: Text(level),
-                  secondary: _buildEnergyIcon(level),
-                  value: level,
-                  groupValue: _selectedEmotion,
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedEmotion = value!;
-                    });
-                  },
-                );
-              }).toList(),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                },
-                child: Text('취소'),
-              ),
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => DiaryWritePage(
-                        contentController: _contentController,
-                        onSave: _addOrUpdateDiary,
-                      ),
-                    ),
-                  );
-                },
-                child: Text('다음'),
-              ),
-            ],
-          );
-        });
-      },
+      builder: (context) => EnergyPickerDialog(initialLevel: _selectedEmotion),
+    );
+    if (pick == null || !mounted) return;
+
+    if (pick.useAi) {
+      await _openAiWritePage();
+      return;
+    }
+
+    // 직접 기록: 고른 에너지로 작성 화면 열기
+    _selectedEmotion = pick.level!;
+    // 키가 있으면 저장 때 기분 분석을 위해 본문이 전송되므로 안내 표시
+    final sendsText = await _keyStore.hasKey();
+    if (!mounted) return;
+    Navigator.push(
+      this.context,
+      MaterialPageRoute(
+        builder: (context) => DiaryWritePage(
+          contentController: _contentController,
+          onSave: _addOrUpdateDiary,
+          sendsTextForMood: sendsText,
+        ),
+      ),
     );
   }
 
-  void _showEditDiaryDialog(BuildContext context, int id, DateTime cardDate) {
+  /// AI 자동 기록용 작성 화면 열기.
+  /// API 키가 없으면 작성 화면 대신 설정 화면으로 안내합니다.
+  Future<void> _openAiWritePage() async {
+    if (!await _keyStore.hasKey()) {
+      if (!mounted) return;
+      final goSettings = await showDialog<bool>(
+        context: this.context,
+        builder: (context) => AlertDialog(
+          title: Text('API 키가 필요합니다'),
+          content: Text('AI 자동 기록을 사용하려면 설정에서 Anthropic API 키를 먼저 입력해 주세요.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text('취소'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text('설정으로 이동'),
+            ),
+          ],
+        ),
+      );
+      if (goSettings == true && mounted) {
+        Navigator.push(
+          this.context,
+          MaterialPageRoute(builder: (context) => SettingsPage()),
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    Navigator.push(
+      this.context,
+      MaterialPageRoute(
+        builder: (context) => DiaryWritePage(
+          contentController: _contentController,
+          onSave: _addDiaryWithAi,
+          aiMode: true,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showEditDiaryDialog(
+      BuildContext context, int id, DateTime cardDate) async {
     final diary = _diaryEntries[cardDate]?.firstWhere((d) => d['id'] == id);
     if (diary == null) return;
 
     _contentController.text = diary['content'];
-    // 수정 다이얼로그 안에서 바뀔 에너지 수준 (저장 시 반영)
-    String editEmotion =
+    final originalEmotion =
         MoodAnalyzer.normalizeEmotion(diary['emotion'] as String);
+    final isAi = diary['source'] == EntrySource.ai;
 
-    showDialog(
+    final newEmotion = await showDialog<String>(
       context: context,
-      builder: (context) {
-        return Dialog(
-          child: Container(
-            width: MediaQuery.of(context).size.width * 0.8,
-            padding: EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '일기 수정',
-                      style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.close),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-                SizedBox(height: 16),
-                // 에너지 수준 선택 (수정 가능). 선택 상태만 바뀌도록 StatefulBuilder 사용
-                StatefulBuilder(
-                  builder: (context, setMoodState) => Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: _moodOptions.map((mood) {
-                      return ChoiceChip(
-                        avatar: _buildEnergyIcon(mood, size: 18),
-                        label: Text(mood),
-                        selected: editEmotion == mood,
-                        selectedColor: Colors.grey.shade400,
-                        onSelected: (_) {
-                          setMoodState(() {
-                            editEmotion = mood;
-                          });
-                        },
-                      );
-                    }).toList(),
-                  ),
-                ),
-                SizedBox(height: 16),
-                Expanded(
-                  child: Container(
-                    padding: EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey.shade300),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: TextField(
-                      controller: _contentController,
-                      maxLines: null,
-                      decoration: InputDecoration(
-                        border: InputBorder.none,
-                        hintText: '일기를 수정해주세요...',
-                        hintStyle: TextStyle(
-                          color: Colors.grey.shade400,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: Text('취소'),
-                    ),
-                    SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () {
-                        _updateDiaryContent(id, editEmotion);
-                        Navigator.pop(context);
-                      },
-                      style: ElevatedButton.styleFrom(
-                          // backgroundColor: Colors.grey.shade600,
-                          ),
-                      child: Text('저장'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      builder: (context) => EditDiaryDialog(
+        controller: _contentController,
+        initialEmotion: originalEmotion,
+        // AI 기록이면 분석 점수와, 에너지를 직접 바꾸면 어떻게 되는지 안내
+        aiInfo: isAi
+            ? 'AI 분석 기록 · 에너지 ${diary['energy']} / 기분 ${diary['mood']}\n'
+                '에너지를 직접 바꾸면 직접 기록으로 바뀝니다 (기분 점수는 유지).'
+            : null,
+      ),
+    );
+    if (newEmotion == null) return; // 취소
+
+    await _updateDiaryContent(
+      id,
+      newEmotion,
+      // AI 기록인데 에너지를 바꿨으면 직접 기록으로 전환
+      switchToManual: isAi && newEmotion != originalEmotion,
     );
   }
 
@@ -972,6 +1173,12 @@ class _EmotionDiaryState extends State<EmotionDiary> {
 
         buffer.writeln('날짜: $dateStr');
         buffer.writeln('에너지 수준: $emotion');
+        // AI가 매긴 1~10 점수도 함께 기록
+        if (diary['source'] == EntrySource.ai) {
+          buffer.writeln('AI 분석: 에너지 ${diary['energy']} / 기분 ${diary['mood']}');
+        } else if (diary['mood'] != null) {
+          buffer.writeln('AI 분석: 기분 ${diary['mood']}');
+        }
         buffer.writeln('내용:');
         buffer.writeln(content);
         buffer.writeln('\n${'-' * 40}\n');
@@ -1213,15 +1420,53 @@ class _EmotionDiaryState extends State<EmotionDiary> {
   }
 }
 
-class DiaryWritePage extends StatelessWidget {
+/// 일기 작성 화면 (직접 기록·AI 자동 기록 공통)
+///
+/// [onSave]는 저장에 성공하면 null, 실패하면 화면에 보여줄 오류 문구를 돌려줍니다.
+/// 실패하면 화면을 닫지 않으므로 작성한 글이 그대로 남아 다시 시도할 수 있습니다.
+class DiaryWritePage extends StatefulWidget {
   final TextEditingController contentController;
-  final Function onSave;
+  final Future<String?> Function() onSave;
+
+  /// true면 저장할 때 AI로 에너지/기분을 분석 (본문이 외부로 전송됨을 안내)
+  final bool aiMode;
+
+  /// 직접 기록에서 기분 분석을 위해 본문을 전송하는지 (API 키가 있을 때 true)
+  final bool sendsTextForMood;
 
   const DiaryWritePage({
     required this.contentController,
     required this.onSave,
+    this.aiMode = false,
+    this.sendsTextForMood = false,
     super.key,
   });
+
+  @override
+  State<DiaryWritePage> createState() => _DiaryWritePageState();
+}
+
+class _DiaryWritePageState extends State<DiaryWritePage> {
+  /// 저장(AI 분석) 진행 중 여부. 진행 중에는 중복 저장을 막음
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+
+    final error = await widget.onSave();
+    if (!mounted) return;
+
+    // path 패키지의 최상위 context와 이름이 겹치므로 this.context로 명시
+    if (error == null) {
+      Navigator.pop(this.context);
+      return;
+    }
+    setState(() => _saving = false);
+    ScaffoldMessenger.of(this.context).showSnackBar(
+      SnackBar(content: Text(error), backgroundColor: Colors.red.shade400),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1229,31 +1474,69 @@ class DiaryWritePage extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: Colors.grey.shade500,
         foregroundColor: Colors.white,
-        title: Text('일기 작성'),
+        title: Text(widget.aiMode ? '일기 작성 (AI 자동 기록)' : '일기 작성'),
         actions: [
-          TextButton(
-            onPressed: () {
-              onSave();
-              Navigator.pop(context);
-            },
-            child: Text(
-              '저장',
-              style: TextStyle(color: Colors.white),
-            ),
-          ),
+          _saving
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  ),
+                )
+              : TextButton(
+                  onPressed: _save,
+                  child: Text(
+                    widget.aiMode ? 'AI 분석 후 저장' : '저장',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
         ],
       ),
+      // 레이아웃 깨짐 방지: 키보드가 올라오거나 가로 화면이면 세로 공간이 매우 좁아지므로
+      // 안내 문구는 남은 높이의 일부만 쓰고(넘치면 그 안에서 스크롤),
+      // 입력칸은 나머지 공간을 채우며 내용이 길면 입력칸 안에서 스크롤됩니다.
       body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: TextField(
-          controller: contentController,
-          maxLines: null,
-          decoration: InputDecoration(
-            border: InputBorder.none,
-            hintText: '일기를 작성해주세요...',
-            hintStyle: TextStyle(
-              color: Colors.grey.shade400,
-            ),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: LayoutBuilder(
+          builder: (context, constraints) => Column(
+            children: [
+              // 저장할 때 본문이 외부로 전송된다는 사실을 입력 화면에 명시
+              if (widget.aiMode || widget.sendsTextForMood) ...[
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: constraints.maxHeight * 0.35,
+                  ),
+                  child: SingleChildScrollView(
+                    child:
+                        PrivacyNotice(compact: true, moodOnly: !widget.aiMode),
+                  ),
+                ),
+                SizedBox(height: 8),
+              ],
+              Expanded(
+                child: TextField(
+                  controller: widget.contentController,
+                  // 남은 공간을 꽉 채우는 입력칸 (expands는 minLines/maxLines가 null이어야 함)
+                  expands: true,
+                  maxLines: null,
+                  minLines: null,
+                  textAlignVertical: TextAlignVertical.top,
+                  enabled: !_saving,
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    hintText: '일기를 작성해주세요...',
+                    hintStyle: TextStyle(
+                      color: Colors.grey.shade400,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1267,8 +1550,7 @@ Widget _buildMoodWarning(MoodAlert alert) {
   final accent = isSevere ? Colors.red : Colors.orange.shade800;
   final background = isSevere ? Colors.red.shade50 : Colors.orange.shade50;
   final border = isSevere ? Colors.red.shade200 : Colors.orange.shade200;
-  final title =
-      isSevere ? '급격한 에너지 수준 변화가 감지되었습니다' : '에너지 수준 변화가 감지되었습니다';
+  final title = isSevere ? '급격한 에너지 수준 변화가 감지되었습니다' : '에너지 수준 변화가 감지되었습니다';
 
   return Container(
     margin: EdgeInsets.all(8),
