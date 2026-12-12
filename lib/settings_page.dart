@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'ai_mood_service.dart';
 import 'api_key_store.dart';
+import 'dropbox_settings_section.dart';
 import 'privacy_notice.dart';
 
 /// 설정 화면: Anthropic API 키 입력/삭제 + 데이터 처리 안내
@@ -150,6 +151,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: const Text('저장'),
                   ),
                 ),
+                const SizedBox(height: 24),
+                const DropboxSettingsSection(),
                 const SizedBox(height: 24),
                 const Text(
                   '데이터 처리 안내',

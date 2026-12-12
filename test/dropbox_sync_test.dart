@@ -1,0 +1,163 @@
+import 'dart:convert';
+
+import 'package:emotune_diary/dropbox_sync.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+http.Response _json(Object body, [int status = 200]) => http.Response.bytes(
+      utf8.encode(jsonEncode(body)),
+      status,
+      headers: {'content-type': 'application/json'},
+    );
+
+void main() {
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({
+      'dropbox_app_key': 'appkey',
+      'dropbox_refresh_token': 'refresh',
+    });
+  });
+
+  test('가장 최근에 수정된 content.rtf를 내려받아 날짜별로 나눔', () async {
+    final requests = <String>[];
+    final client = MockClient((req) async {
+      requests.add(req.url.path);
+      switch (req.url.path) {
+        case '/oauth2/token':
+          expect(req.bodyFields['grant_type'], 'refresh_token');
+          expect(req.bodyFields['client_id'], 'appkey');
+          return _json({'access_token': 'tok', 'expires_in': 14400});
+        case '/2/files/list_folder':
+          expect(req.headers['Authorization'], 'Bearer tok');
+          expect(jsonDecode(req.body)['path'],
+              '/Apps/Scrivener/With Bipolar.scriv/Files/Data');
+          return _json({
+            'entries': [
+              {'.tag': 'folder', 'name': 'A'},
+              {
+                '.tag': 'file',
+                'name': 'content.rtf',
+                'id': 'id:old',
+                'client_modified': '2026-05-14T00:00:00Z',
+              },
+            ],
+            'has_more': true,
+            'cursor': 'c1',
+          });
+        case '/2/files/list_folder/continue':
+          return _json({
+            'entries': [
+              {
+                '.tag': 'file',
+                'name': 'content.rtf',
+                'id': 'id:new',
+                'client_modified': '2026-12-11T03:00:00Z',
+              },
+              {
+                '.tag': 'file',
+                'name': 'notes.rtf',
+                'id': 'id:other',
+                'client_modified': '2026-12-12T00:00:00Z',
+              },
+            ],
+            'has_more': false,
+          });
+        case '/2/files/download':
+          expect(jsonDecode(req.headers['Dropbox-API-Arg']!)['path'], 'id:new');
+          // "12월 11일, 금요일" + 본문 (한글은 \uN? 형식)
+          const rtf = '{\\rtf1 \\uc1 12\\u50900? 11\\u51068?, '
+              '\\u44552?\\u50836?\\u51068?\\par hello\\par}';
+          return http.Response(rtf, 200);
+      }
+      return http.Response('not found', 404);
+    });
+
+    final sync = DropboxSync(client: client);
+    final entries = await sync.fetchDiaryEntries();
+    expect(entries, {DateTime(2026, 12, 11): 'hello'});
+    expect(requests.where((p) => p == '/oauth2/token'), hasLength(1));
+  });
+
+  test('프로젝트 폴더가 없으면 경로 확인 안내', () async {
+    final client = MockClient((req) async {
+      if (req.url.path == '/oauth2/token') {
+        return _json({'access_token': 'tok', 'expires_in': 14400});
+      }
+      return _json({'error_summary': 'path/not_found/..'}, 409);
+    });
+    expect(
+      DropboxSync(client: client).fetchDiaryEntries(),
+      throwsA(isA<DropboxSyncException>()
+          .having((e) => e.message, 'message', contains('경로'))),
+    );
+  });
+
+  test('권한이 빠져 있으면 어떤 권한인지 알려 줌', () async {
+    final client = MockClient((req) async {
+      if (req.url.path == '/oauth2/token') {
+        return _json({'access_token': 'tok', 'expires_in': 14400});
+      }
+      return http.Response(
+          'Error in call to API function "files/list_folder": Your app is not '
+          "permitted to access this endpoint because it does not have the "
+          "required scope 'files.metadata.read'.",
+          400);
+    });
+    expect(
+      DropboxSync(client: client).fetchDiaryEntries(),
+      throwsA(isA<DropboxSyncException>().having(
+          (e) => e.message, 'message', contains('files.metadata.read 권한이 없습니다'))),
+    );
+  });
+
+  test('연결이 취소된 갱신 토큰이면 다시 연결 안내', () async {
+    final client = MockClient(
+        (req) async => _json({'error': 'invalid_grant'}, 400));
+    expect(
+      DropboxSync(client: client).fetchDiaryEntries(),
+      throwsA(isA<DropboxSyncException>()
+          .having((e) => e.message, 'message', contains('다시 연결'))),
+    );
+  });
+
+  test('로그인: 승인 주소 생성 후 코드 교환으로 연결됨', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    String? verifier;
+    final client = MockClient((req) async {
+      expect(req.bodyFields['grant_type'], 'authorization_code');
+      expect(req.bodyFields['code'], 'CODE');
+      verifier = req.bodyFields['code_verifier'];
+      return _json({
+        'access_token': 'tok',
+        'expires_in': 14400,
+        'refresh_token': 'r',
+      });
+    });
+    final sync = DropboxSync(client: client);
+    expect(await sync.isConnected(), isFalse);
+
+    final uri = await sync.beginAuth(' myKey ');
+    expect(uri.queryParameters['client_id'], 'myKey');
+    expect(uri.queryParameters['token_access_type'], 'offline');
+    expect(uri.queryParameters['code_challenge_method'], 'S256');
+    expect(uri.queryParameters['scope'], 'files.metadata.read files.content.read');
+
+    await sync.completeAuth(' CODE ');
+    expect(verifier, isNotNull);
+    expect(await sync.isConnected(), isTrue);
+
+    await sync.disconnect();
+    expect(await sync.isConnected(), isFalse);
+    expect(await sync.readAppKey(), 'myKey');
+  });
+
+  test('프로젝트 경로 정리', () async {
+    final sync = DropboxSync(client: MockClient((_) async => http.Response('', 500)));
+    await sync.saveProjectPath(' Apps/Scrivener/Other.scriv/ ');
+    expect(await sync.readProjectPath(), '/Apps/Scrivener/Other.scriv');
+    await sync.saveProjectPath('');
+    expect(await sync.readProjectPath(), DropboxSync.defaultProjectPath);
+  });
+}

@@ -24,6 +24,8 @@ class EnergyIcon extends StatelessWidget {
         return Icons.battery_2_bar;
       case '매우 낮음':
         return Icons.battery_1_bar;
+      case MoodAnalyzer.unrecorded:
+        return Icons.battery_unknown;
       default:
         return Icons.battery_3_bar;
     }

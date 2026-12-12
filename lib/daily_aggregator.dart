@@ -1,4 +1,5 @@
 import 'energy_scale.dart';
+import 'mood_analyzer.dart';
 
 /// 그래프용 날짜별 집계 로직.
 ///
@@ -127,7 +128,8 @@ class ScoreRecord {
   /// 10인데 AI 점수는 중간값 위주라 같은 상태도 서로 달라 보이기 때문)
   ///
   /// - 에너지: energy 컬럼(AI 자동 기록, 1~10점)이 있으면 5단계로 변환,
-  ///           없으면(직접 기록) 사용자가 고른 5단계 이름(emotion)을 그대로 사용
+  ///           없으면(직접 기록) 사용자가 고른 5단계 이름(emotion)을 그대로 사용.
+  ///           에너지 미기록(PC 일기에서 자동으로 만든 일기)이면 null
   /// - 기분:   mood 컬럼(AI 점수 1~10)을 5단계로 변환. 없으면 null
   factory ScoreRecord.fromRow(Map<String, Object?> row) {
     final energy = row['energy'];
@@ -138,7 +140,7 @@ class ScoreRecord {
       date: DateTime.parse(row['date'].toString()),
       energy: energy is int
           ? EnergyScale.stepFromScore(energy).toDouble()
-          : (emotion is String
+          : (emotion is String && MoodAnalyzer.isRecorded(emotion)
               ? EnergyScale.stepFromEnergyLevel(emotion).toDouble()
               : null),
       mood: mood is int ? EnergyScale.stepFromScore(mood).toDouble() : null,

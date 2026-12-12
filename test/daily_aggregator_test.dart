@@ -174,6 +174,18 @@ void main() {
   });
 
   group('ScoreRecord.fromRow (모두 5단계 1~5로 변환)', () {
+    test('에너지 미기록(PC 일기에서 만든 일기)은 에너지를 비워 둔다', () {
+      final r = ScoreRecord.fromRow({
+        'date': '2026-12-10 00:00:00.000Z',
+        'emotion': '미기록',
+        'energy': null,
+        'mood': null,
+        'source': 'manual',
+      });
+      expect(r.energy, isNull);
+      expect(r.mood, isNull);
+    });
+
     test('AI 자동 기록은 에너지·기분 1~10점을 5단계로 바꾼다', () {
       final r = ScoreRecord.fromRow({
         'date': '2026-12-10 00:00:00.000Z',

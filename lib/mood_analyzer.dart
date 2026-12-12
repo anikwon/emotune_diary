@@ -59,6 +59,13 @@ class MoodAnalyzer {
     '매우 낮음',
   ];
 
+  /// 에너지를 아직 고르지 않은 기록 (PC 일기를 가져와 자동으로 만든 일기).
+  /// 변동 경고·그래프에서는 빼고, 사용자가 카드를 눌러 에너지를 고르면 바뀝니다.
+  static const String unrecorded = '미기록';
+
+  /// 에너지가 기록된 값인지 (미기록이 아닌지)
+  static bool isRecorded(String emotion) => emotion != unrecorded;
+
   /// 이전 버전에서 저장된 기분 이름 → 새 에너지 수준 이름
   static const Map<String, String> legacyLabels = {
     '매우 좋음': '매우 높음',

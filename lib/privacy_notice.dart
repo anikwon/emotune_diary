@@ -18,7 +18,8 @@ class PrivacyNotice extends StatelessWidget {
       '점수를 받아옵니다. 직접 기록은 기분 점수만, AI 자동 기록은 에너지·기분 점수를 받습니다.\n'
       '• "기존 일기 기분 분석" 메뉴를 실행하면, 확인 후 기분 값이 없는 일기들의 본문이 전송됩니다.\n'
       '• API 키가 없으면 아무것도 전송되지 않으며, 직접 기록은 에너지만 저장됩니다.\n'
-      '• API 키는 기기의 보안 저장소에 따로 보관되며, 백업 파일에 포함되지 않습니다.';
+      '• Dropbox를 연결하면 PC의 Scrivener 일기 파일을 내려받아 읽기만 하며, Dropbox에는 아무것도 쓰지 않습니다.\n'
+      '• API 키와 Dropbox 연결 정보는 기기의 보안 저장소에 따로 보관되며, 백업 파일에 포함되지 않습니다.';
 
   static const String moodOnlyText =
       '저장할 때 이 일기 본문이 Anthropic API로 전송되어 기분 점수(1~10)를 받아옵니다. '
