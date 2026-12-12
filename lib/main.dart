@@ -239,21 +239,53 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     super.dispose();
   }
 
+  // 에너지 수준 → 배터리 아이콘.
+  // 칸 수를 1·2·3·5·가득으로 건너뛰어 작은 크기에서도 구분되게 함
   IconData _getEmotionIcon(String emotion) {
     switch (MoodAnalyzer.normalizeEmotion(emotion)) {
       case '매우 높음':
-        return Icons.sentiment_very_satisfied;
+        return Icons.battery_full;
       case '높음':
-        return Icons.sentiment_satisfied;
+        return Icons.battery_5_bar;
       case '보통':
-        return Icons.sentiment_neutral;
+        return Icons.battery_3_bar;
       case '낮음':
-        return Icons.sentiment_dissatisfied;
+        return Icons.battery_2_bar;
       case '매우 낮음':
-        return Icons.sentiment_very_dissatisfied;
+        return Icons.battery_1_bar;
       default:
-        return Icons.sentiment_neutral;
+        return Icons.battery_3_bar;
     }
+  }
+
+  // 에너지 수준 → 아이콘 색 (휴대폰 배터리 표시처럼 초록 → 빨강)
+  Color _getEmotionColor(String emotion) {
+    switch (MoodAnalyzer.normalizeEmotion(emotion)) {
+      case '매우 높음':
+        return Colors.green.shade700;
+      case '높음':
+        return Colors.lightGreen.shade600;
+      case '보통':
+        return Colors.amber.shade700;
+      case '낮음':
+        return Colors.orange.shade700;
+      case '매우 낮음':
+        return Colors.red.shade600;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  // 배터리 아이콘은 세로형이라 가로로 눕혀서 표시
+  Widget _buildEnergyIcon(String emotion, {double size = 24}) {
+    return RotatedBox(
+      quarterTurns: 1,
+      child: Icon(
+        _getEmotionIcon(emotion),
+        size: size,
+        color: _getEmotionColor(emotion),
+      ),
+    );
   }
 
   @override
@@ -625,8 +657,8 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                                   if (diaries.isNotEmpty)
                                     Row(
                                       children: [
-                                        Icon(_getEmotionIcon(
-                                            diaries[0]['emotion'])),
+                                        _buildEnergyIcon(
+                                            diaries[0]['emotion']),
                                         SizedBox(width: 8),
                                         Text(diaries[0]['emotion']),
                                       ],
@@ -734,6 +766,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
               children: _moodOptions.map((level) {
                 return RadioListTile<String>(
                   title: Text(level),
+                  secondary: _buildEnergyIcon(level),
                   value: level,
                   groupValue: _selectedEmotion,
                   onChanged: (value) {
@@ -817,7 +850,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                     runSpacing: 8,
                     children: _moodOptions.map((mood) {
                       return ChoiceChip(
-                        avatar: Icon(_getEmotionIcon(mood), size: 18),
+                        avatar: _buildEnergyIcon(mood, size: 18),
                         label: Text(mood),
                         selected: editEmotion == mood,
                         selectedColor: Colors.grey.shade400,
