@@ -84,14 +84,8 @@ class _EmotionDiaryState extends State<EmotionDiary> {
   final AudioPlayer _audioPlayer = AudioPlayer();
   MoodAlert? _moodAlert;
 
-  // 기분 선택지 (추가/수정 공통)
-  static const List<String> _moodOptions = [
-    '매우 좋음',
-    '좋음',
-    '보통',
-    '나쁨',
-    '매우 나쁨',
-  ];
+  // 에너지 수준 선택지 (추가/수정 공통)
+  static const List<String> _moodOptions = MoodAnalyzer.energyLevels;
 
   @override
   void initState() {
@@ -118,7 +112,21 @@ class _EmotionDiaryState extends State<EmotionDiary> {
             "CREATE TABLE diaries(id INTEGER PRIMARY KEY, date TEXT, content TEXT, emotion TEXT)",
           );
         },
-        version: 1,
+        // v2: 기분(좋음/나쁨) → 에너지 수준(높음/낮음) 이름 변경.
+        // 예전 백업을 복원해도 다시 열 때 이 변환이 실행됩니다.
+        onUpgrade: (db, oldVersion, newVersion) async {
+          if (oldVersion < 2) {
+            for (final entry in MoodAnalyzer.legacyLabels.entries) {
+              await db.update(
+                'diaries',
+                {'emotion': entry.value},
+                where: 'emotion = ?',
+                whereArgs: [entry.key],
+              );
+            }
+          }
+        },
+        version: 2,
       );
       await _loadDiaryEntries();
     } catch (e) {
@@ -232,16 +240,16 @@ class _EmotionDiaryState extends State<EmotionDiary> {
   }
 
   IconData _getEmotionIcon(String emotion) {
-    switch (emotion) {
-      case '매우 좋음':
+    switch (MoodAnalyzer.normalizeEmotion(emotion)) {
+      case '매우 높음':
         return Icons.sentiment_very_satisfied;
-      case '좋음':
+      case '높음':
         return Icons.sentiment_satisfied;
       case '보통':
         return Icons.sentiment_neutral;
-      case '나쁨':
+      case '낮음':
         return Icons.sentiment_dissatisfied;
-      case '매우 나쁨':
+      case '매우 낮음':
         return Icons.sentiment_very_dissatisfied;
       default:
         return Icons.sentiment_neutral;
@@ -332,7 +340,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                     children: [
                       SizedBox(height: 5),
                       Text(
-                        '기분을 관리하는 일기장 앱',
+                        '에너지를 관리하는 일기장 앱',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.bold,
@@ -375,7 +383,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                     color: Colors.grey.shade600,
                   ),
                   SizedBox(width: 8),
-                  Text('기분 그래프'),
+                  Text('에너지 수준 그래프'),
                 ],
               ),
             ),
@@ -720,65 +728,21 @@ class _EmotionDiaryState extends State<EmotionDiary> {
       builder: (context) {
         return StatefulBuilder(builder: (context, setState) {
           return AlertDialog(
-            title: Text('오늘의 기분'),
+            title: Text('오늘의 에너지'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
-              children: [
-                Column(
-                  children: [
-                    RadioListTile<String>(
-                      title: Text('매우 좋음'),
-                      value: '매우 좋음',
-                      groupValue: _selectedEmotion,
-                      onChanged: (value) {
-                        setState(() {
-                          _selectedEmotion = value!;
-                        });
-                      },
-                    ),
-                    RadioListTile<String>(
-                      title: Text('좋음'),
-                      value: '좋음',
-                      groupValue: _selectedEmotion,
-                      onChanged: (value) {
-                        setState(() {
-                          _selectedEmotion = value!;
-                        });
-                      },
-                    ),
-                    RadioListTile<String>(
-                      title: Text('보통'),
-                      value: '보통',
-                      groupValue: _selectedEmotion,
-                      onChanged: (value) {
-                        setState(() {
-                          _selectedEmotion = value!;
-                        });
-                      },
-                    ),
-                    RadioListTile<String>(
-                      title: Text('나쁨'),
-                      value: '나쁨',
-                      groupValue: _selectedEmotion,
-                      onChanged: (value) {
-                        setState(() {
-                          _selectedEmotion = value!;
-                        });
-                      },
-                    ),
-                    RadioListTile<String>(
-                      title: Text('매우 나쁨'),
-                      value: '매우 나쁨',
-                      groupValue: _selectedEmotion,
-                      onChanged: (value) {
-                        setState(() {
-                          _selectedEmotion = value!;
-                        });
-                      },
-                    ),
-                  ],
-                ),
-              ],
+              children: _moodOptions.map((level) {
+                return RadioListTile<String>(
+                  title: Text(level),
+                  value: level,
+                  groupValue: _selectedEmotion,
+                  onChanged: (value) {
+                    setState(() {
+                      _selectedEmotion = value!;
+                    });
+                  },
+                );
+              }).toList(),
             ),
             actions: [
               TextButton(
@@ -814,8 +778,9 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     if (diary == null) return;
 
     _contentController.text = diary['content'];
-    // 수정 다이얼로그 안에서 바뀔 기분 값 (저장 시 반영)
-    String editEmotion = diary['emotion'] as String;
+    // 수정 다이얼로그 안에서 바뀔 에너지 수준 (저장 시 반영)
+    String editEmotion =
+        MoodAnalyzer.normalizeEmotion(diary['emotion'] as String);
 
     showDialog(
       context: context,
@@ -845,7 +810,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                   ],
                 ),
                 SizedBox(height: 16),
-                // 기분 선택 (수정 가능). 선택 상태만 바뀌도록 StatefulBuilder 사용
+                // 에너지 수준 선택 (수정 가능). 선택 상태만 바뀌도록 StatefulBuilder 사용
                 StatefulBuilder(
                   builder: (context, setMoodState) => Wrap(
                     spacing: 8,
@@ -973,7 +938,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
         final content = diary['content'] as String;
 
         buffer.writeln('날짜: $dateStr');
-        buffer.writeln('감정: $emotion');
+        buffer.writeln('에너지 수준: $emotion');
         buffer.writeln('내용:');
         buffer.writeln(content);
         buffer.writeln('\n${'-' * 40}\n');
@@ -1270,7 +1235,7 @@ Widget _buildMoodWarning(MoodAlert alert) {
   final background = isSevere ? Colors.red.shade50 : Colors.orange.shade50;
   final border = isSevere ? Colors.red.shade200 : Colors.orange.shade200;
   final title =
-      isSevere ? '급격한 기분 변화가 감지되었습니다' : '기분 변화가 감지되었습니다';
+      isSevere ? '급격한 에너지 수준 변화가 감지되었습니다' : '에너지 수준 변화가 감지되었습니다';
 
   return Container(
     margin: EdgeInsets.all(8),

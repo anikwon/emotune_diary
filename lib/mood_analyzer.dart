@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 
-/// 기분 변동 감지 로직.
+/// 에너지 수준 변동 감지 로직.
 ///
 /// UI와 분리된 순수 Dart 코드라서 단위 테스트가 가능합니다.
 ///
-/// 기분 값은 -2(매우 나쁨) ~ +2(매우 좋음) 정수로 변환해서 계산합니다.
+/// 에너지 수준 값은 -2(매우 낮음) ~ +2(매우 높음) 정수로 변환해서 계산합니다.
 /// 판단 기준은 "가장 최근 기록"이며, 아래 세 규칙 중 하나 이상 해당하면 경고가 됩니다.
 ///
 /// 1) 급변(severe): 직전 기록과 3단계 이상 차이가 나고, 두 기록 간격이 3일 이내
@@ -50,18 +50,39 @@ class MoodAnalyzer {
   /// 가장 최근 기록이 이 값(일) 이내일 때만 경고를 표시
   static const int alertActiveDays = 3;
 
-  /// 감정 문자열을 -2 ~ +2 기분 값으로 변환
+  /// 에너지 수준 선택지 (높은 것부터, 화면 표시 순서)
+  static const List<String> energyLevels = [
+    '매우 높음',
+    '높음',
+    '보통',
+    '낮음',
+    '매우 낮음',
+  ];
+
+  /// 이전 버전에서 저장된 기분 이름 → 새 에너지 수준 이름
+  static const Map<String, String> legacyLabels = {
+    '매우 좋음': '매우 높음',
+    '좋음': '높음',
+    '나쁨': '낮음',
+    '매우 나쁨': '매우 낮음',
+  };
+
+  /// 예전 이름이면 새 이름으로 바꾸고, 아니면 그대로 반환
+  static String normalizeEmotion(String emotion) =>
+      legacyLabels[emotion] ?? emotion;
+
+  /// 에너지 수준 문자열을 -2 ~ +2 값으로 변환 (예전 이름도 인식)
   static int levelFromEmotion(String emotion) {
-    switch (emotion) {
-      case '매우 좋음':
+    switch (normalizeEmotion(emotion)) {
+      case '매우 높음':
         return 2;
-      case '좋음':
+      case '높음':
         return 1;
       case '보통':
         return 0;
-      case '나쁨':
+      case '낮음':
         return -1;
-      case '매우 나쁨':
+      case '매우 낮음':
         return -2;
       default:
         return 0;
@@ -132,7 +153,7 @@ class MoodAnalyzer {
 
       if (z.abs() >= zThreshold) {
         raise(MoodAlertLevel.caution,
-            '최근 기분 평균(${mean.toStringAsFixed(1)})에서 크게 벗어났습니다');
+            '최근 에너지 수준 평균(${mean.toStringAsFixed(1)})에서 크게 벗어났습니다');
       }
     }
 
@@ -163,8 +184,8 @@ class MoodAnalyzer {
         raise(
           MoodAlertLevel.caution,
           total < 0
-              ? '$trendLength회 연속 기분이 떨어지고 있습니다'
-              : '$trendLength회 연속 기분이 올라가고 있습니다',
+              ? '$trendLength회 연속 에너지 수준이 떨어지고 있습니다'
+              : '$trendLength회 연속 에너지 수준이 올라가고 있습니다',
         );
       }
     }
@@ -199,7 +220,7 @@ enum MoodAlertLevel { none, caution, severe }
 
 enum MoodDirection { up, down, none }
 
-/// 분석 한 건에 해당하는 기분 기록
+/// 분석 한 건에 해당하는 에너지 수준 기록
 class MoodRecord {
   const MoodRecord({required this.date, required this.level});
 

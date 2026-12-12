@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'mood_analyzer.dart';
 
 class MoodGraphDialog extends StatelessWidget {
   final GlobalKey _graphKey = GlobalKey();
@@ -44,22 +45,8 @@ class MoodGraphDialog extends StatelessWidget {
     return oldestDateNormalized.difference(thirtyDaysAgo).inDays.toDouble();
   }
 
-  double _getMoodValue(String mood) {
-    switch (mood) {
-      case '매우 좋음':
-        return 2.0;
-      case '좋음':
-        return 1.0;
-      case '보통':
-        return 0.0;
-      case '나쁨':
-        return -1.0;
-      case '매우 나쁨':
-        return -2.0;
-      default:
-        return 0.0;
-    }
-  }
+  double _getMoodValue(String mood) =>
+      MoodAnalyzer.levelFromEmotion(mood).toDouble();
 
   List<FlSpot> _getSpots() {
     final now = DateTime.now();
@@ -96,7 +83,7 @@ class MoodGraphDialog extends StatelessWidget {
 
         await Share.shareXFiles(
           [XFile(file.path)],
-          text: 'EmoTune 기분 변화 그래프',
+          text: 'EmoTune 에너지 수준 변화 그래프',
         );
       }
     } catch (e) {
@@ -119,11 +106,16 @@ class MoodGraphDialog extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  '최근 한 달간의 기분 변화',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
+                // 버튼 자리를 뺀 나머지 폭만 사용하고, 길면 줄바꿈 (오버플로우 방지)
+                Expanded(
+                  child: Text(
+                    '최근 한 달간의 에너지 수준 변화',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 IconButton(
@@ -167,19 +159,19 @@ class MoodGraphDialog extends StatelessWidget {
                           getTitlesWidget: (value, meta) {
                             switch (value.toInt()) {
                               case 2:
-                                return Text('매우 좋음',
+                                return Text('매우 높음',
                                     style: TextStyle(fontSize: 10));
                               case 1:
-                                return Text('좋음',
+                                return Text('높음',
                                     style: TextStyle(fontSize: 10));
                               case 0:
                                 return Text('보통',
                                     style: TextStyle(fontSize: 10));
                               case -1:
-                                return Text('나쁨',
+                                return Text('낮음',
                                     style: TextStyle(fontSize: 10));
                               case -2:
-                                return Text('매우 나쁨',
+                                return Text('매우 낮음',
                                     style: TextStyle(fontSize: 10));
                               default:
                                 return const Text('');

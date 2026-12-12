@@ -9,13 +9,29 @@ void main() {
   final now = DateTime(2026, 12, 8, 20);
 
   group('levelFromEmotion', () {
-    test('5단계 감정을 -2 ~ +2로 변환한다', () {
+    test('5단계 에너지 수준을 -2 ~ +2로 변환한다', () {
+      expect(MoodAnalyzer.levelFromEmotion('매우 높음'), 2);
+      expect(MoodAnalyzer.levelFromEmotion('높음'), 1);
+      expect(MoodAnalyzer.levelFromEmotion('보통'), 0);
+      expect(MoodAnalyzer.levelFromEmotion('낮음'), -1);
+      expect(MoodAnalyzer.levelFromEmotion('매우 낮음'), -2);
+      expect(MoodAnalyzer.levelFromEmotion('알수없음'), 0);
+    });
+
+    test('이전 버전의 기분 이름도 같은 값으로 변환한다', () {
       expect(MoodAnalyzer.levelFromEmotion('매우 좋음'), 2);
       expect(MoodAnalyzer.levelFromEmotion('좋음'), 1);
-      expect(MoodAnalyzer.levelFromEmotion('보통'), 0);
       expect(MoodAnalyzer.levelFromEmotion('나쁨'), -1);
       expect(MoodAnalyzer.levelFromEmotion('매우 나쁨'), -2);
-      expect(MoodAnalyzer.levelFromEmotion('알수없음'), 0);
+    });
+  });
+
+  group('normalizeEmotion', () {
+    test('예전 이름은 새 이름으로, 새 이름은 그대로 둔다', () {
+      expect(MoodAnalyzer.normalizeEmotion('매우 좋음'), '매우 높음');
+      expect(MoodAnalyzer.normalizeEmotion('나쁨'), '낮음');
+      expect(MoodAnalyzer.normalizeEmotion('보통'), '보통');
+      expect(MoodAnalyzer.normalizeEmotion('높음'), '높음');
     });
   });
 
