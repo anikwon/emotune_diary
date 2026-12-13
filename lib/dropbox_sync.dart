@@ -53,6 +53,10 @@ class DropboxSync {
   String? _accessToken;
   DateTime? _accessTokenExpiry;
 
+  /// [_accessToken]을 받을 때 쓴 갱신 토큰. 설정 화면(다른 인스턴스)에서 다시 연결해
+  /// 갱신 토큰이 바뀌면, 이전 연결의 권한으로 받은 액세스 토큰을 버리기 위해 비교함
+  String? _accessTokenRefresh;
+
   // ---------------------------------------------------------------------------
   // 설정값
   // ---------------------------------------------------------------------------
@@ -82,6 +86,7 @@ class DropboxSync {
     await _storage.delete(key: _kVerifier);
     _accessToken = null;
     _accessTokenExpiry = null;
+    _accessTokenRefresh = null;
   }
 
   Future<String?> _readTrimmed(String key) async {
@@ -136,6 +141,7 @@ class DropboxSync {
     await _storage.write(key: _kRefreshToken, value: refresh);
     await _storage.delete(key: _kVerifier);
     _setAccessToken(body);
+    _accessTokenRefresh = refresh;
   }
 
   static String _randomVerifier() {
@@ -180,15 +186,17 @@ class DropboxSync {
   }
 
   Future<String> _getAccessToken() async {
-    if (_accessToken != null &&
-        _accessTokenExpiry != null &&
-        DateTime.now().isBefore(_accessTokenExpiry!)) {
-      return _accessToken!;
-    }
     final appKey = await readAppKey();
     final refresh = await _readTrimmed(_kRefreshToken);
     if (appKey == null || refresh == null) {
+      _accessToken = null;
       throw const DropboxSyncException('설정에서 Dropbox를 먼저 연결해 주세요.');
+    }
+    if (_accessToken != null &&
+        _accessTokenRefresh == refresh &&
+        _accessTokenExpiry != null &&
+        DateTime.now().isBefore(_accessTokenExpiry!)) {
+      return _accessToken!;
     }
     try {
       _setAccessToken(await _postToken({
@@ -196,6 +204,7 @@ class DropboxSync {
         'refresh_token': refresh,
         'client_id': appKey,
       }));
+      _accessTokenRefresh = refresh;
     } on DropboxSyncException catch (e) {
       if (e.invalidGrant) {
         // 갱신 토큰이 취소됨(Dropbox에서 앱 연결을 끊은 경우 등)
@@ -366,6 +375,8 @@ class DropboxSync {
     // 권한 부족: 401 missing_scope(JSON) 또는 400 "does not have the required scope"(문장)
     if ((res.statusCode == 400 || res.statusCode == 401) &&
         res.body.contains('scope')) {
+      // 다시 연결한 뒤에는 새 권한의 토큰을 받도록 버림
+      _accessToken = null;
       final scope = RegExp(r'files\.[a-z_.]+').firstMatch(res.body)?.group(0);
       throw DropboxSyncException(
           'Dropbox 앱에 ${scope ?? '파일'} 권한이 없습니다. '

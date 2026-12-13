@@ -261,4 +261,31 @@ void main() {
       );
     });
   });
+
+  test('다른 화면에서 다시 연결하면 이전 연결의 액세스 토큰을 버림', () async {
+    final usedTokens = <String>[];
+    final client = MockClient((req) async {
+      switch (req.url.path) {
+        case '/oauth2/token':
+          // 갱신 토큰마다 다른 액세스 토큰
+          return _json({
+            'access_token': 'tok-${req.bodyFields['refresh_token']}',
+            'expires_in': 14400,
+          });
+        case '/2/files/list_folder':
+          usedTokens.add(req.headers['Authorization']!);
+          return _json({'entries': [], 'has_more': false});
+      }
+      return http.Response('not found', 404);
+    });
+    final main = DropboxSync(client: client);
+    await expectLater(main.fetchDiaryEntries(), throwsA(isA<DropboxSyncException>()));
+
+    // 설정 화면(별도 인스턴스)에서 다시 연결해 갱신 토큰이 바뀜
+    await const FlutterSecureStorage()
+        .write(key: 'dropbox_refresh_token', value: 'refresh2');
+    await expectLater(main.fetchDiaryEntries(), throwsA(isA<DropboxSyncException>()));
+
+    expect(usedTokens, ['Bearer tok-refresh', 'Bearer tok-refresh2']);
+  });
 }
