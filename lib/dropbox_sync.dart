@@ -9,7 +9,7 @@ import 'package:http/http.dart' as http;
 
 import 'scrivener_rtf.dart';
 
-/// Dropbox에 있는 Scrivener 일기 파일을 읽어 오는 서비스 (읽기 전용).
+/// Dropbox에 있는 Scrivener 일기 파일을 읽어 오고, 앱에서 쓴 일기를 끼워 넣는 서비스.
 ///
 /// 연결 방식: 사용자가 Dropbox 개발자 사이트에서 만든 앱의 App key로
 /// OAuth(PKCE, 리디렉션 없음) 로그인 → Dropbox가 보여 준 코드를 앱에 붙여 넣음.
@@ -18,6 +18,10 @@ import 'scrivener_rtf.dart';
 /// 일기 파일 찾기: [projectPath]/Files/Data 아래의 content.rtf 중
 /// 가장 최근에 수정된 파일을 올해 일기 파일로 봅니다.
 /// (폴더 수정 시각은 안의 파일이 바뀌어도 갱신되지 않을 수 있어 파일 시각으로 판단)
+///
+/// 쓰기: 메뉴의 "PC 일기로 보내기"에서 사용자가 확인했을 때만, 내려받은 그 버전(rev)
+/// 위에 덮어씁니다. 그사이 PC에서 파일이 바뀌었으면 Dropbox가 거부하므로 PC 글이
+/// 사라지지 않습니다. 이전 버전은 Dropbox 버전 기록에 남습니다.
 class DropboxSync {
   DropboxSync({FlutterSecureStorage? storage, http.Client? client})
       : _storage = storage ??
@@ -43,6 +47,7 @@ class DropboxSync {
   static const List<String> requiredScopes = [
     'files.metadata.read',
     'files.content.read',
+    'files.content.write', // "PC 일기로 보내기"
   ];
 
   String? _accessToken;
@@ -207,12 +212,72 @@ class DropboxSync {
   // ---------------------------------------------------------------------------
 
   /// 가장 최근 일기 파일을 내려받아 날짜별 본문으로 돌려줍니다.
-  Future<Map<DateTime, String>> fetchDiaryEntries() async {
+  Future<Map<DateTime, String>> fetchDiaryEntries() async =>
+      (await fetchDiaryFile()).entries;
+
+  /// 가장 최근 일기 파일을 원문(RTF)·버전과 함께 내려받습니다.
+  Future<ScrivenerDiaryFile> fetchDiaryFile() async {
     final file = await _findLatestContentRtf();
     final bytes = await _download(file.id);
-    // RTF는 7비트 텍스트(한글은 \uN 으로 기록)이므로 latin1로 읽으면 됨
-    final rtf = latin1.decode(bytes, allowInvalid: true);
-    return ScrivenerRtf.parseDiary(rtf, file.modified);
+    // RTF는 7비트 텍스트(한글은 \uN 으로 기록)이므로 latin1로 읽으면 됨.
+    // latin1은 바이트와 글자가 1:1이라 다시 올릴 때 원래 바이트가 그대로 보존됨
+    final rtf = latin1.decode(bytes);
+    return ScrivenerDiaryFile(
+      id: file.id,
+      rev: file.rev,
+      modified: file.modified,
+      rtf: rtf,
+      entries: ScrivenerRtf.parseDiary(rtf, file.modified),
+    );
+  }
+
+  /// [file]에 [entries]를 날짜 순서에 맞춰 끼워 넣어 Dropbox에 올립니다.
+  ///
+  /// [file]을 내려받은 뒤 PC에서 파일이 바뀌었으면 올리지 않고 예외를 던집니다.
+  /// 올린 뒤의 날짜별 본문을 돌려줍니다.
+  Future<Map<DateTime, String>> appendEntries(
+      ScrivenerDiaryFile file, Map<DateTime, String> entries) async {
+    if (file.rev.isEmpty) {
+      // 버전을 모르면 PC에서 바뀐 내용을 덮어쓸 수 있으므로 올리지 않음
+      throw const DropboxSyncException('일기 파일의 버전을 알 수 없어 보내지 않았습니다.');
+    }
+    final newRtf = ScrivenerRtf.insertEntries(file.rtf, entries, file.modified);
+    final token = await _getAccessToken();
+    final http.Response res;
+    try {
+      res = await _client
+          .post(
+            Uri.https('content.dropboxapi.com', '/2/files/upload'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/octet-stream',
+              'Dropbox-API-Arg': jsonEncode({
+                'path': file.id,
+                // 내려받은 버전일 때만 덮어씀 (아니면 409 conflict)
+                'mode': {'.tag': 'update', 'update': file.rev},
+                'autorename': false,
+                'strict_conflict': true,
+              }),
+            },
+            body: latin1.encode(newRtf),
+          )
+          .timeout(_timeout);
+    } on TimeoutException {
+      throw const DropboxSyncException(
+          'Dropbox 응답이 너무 늦습니다. PC 일기 파일에 들어갔는지 확인해 주세요.');
+    } on SocketException {
+      throw const DropboxSyncException('인터넷에 연결되어 있지 않습니다.');
+    }
+    if (res.statusCode == 409 && res.body.contains('conflict')) {
+      throw const DropboxSyncException(
+          '그사이 PC에서 일기 파일이 바뀌어 보내지 않았습니다. 다시 시도해 주세요.');
+    }
+    _throwIfError(res);
+    final body = _decode(res);
+    final modified = DateTime.tryParse(
+            (body['client_modified'] ?? body['server_modified']) as String? ?? '')
+        ?.toLocal();
+    return ScrivenerRtf.parseDiary(newRtf, modified ?? DateTime.now());
   }
 
   Future<_DropboxFile> _findLatestContentRtf() async {
@@ -236,7 +301,8 @@ class DropboxSync {
             DateTime.tryParse((e['client_modified'] ?? e['server_modified']) as String? ?? '');
         if (modified == null) continue;
         if (latest == null || modified.isAfter(latest.modified)) {
-          latest = _DropboxFile(e['id'] as String, modified.toLocal());
+          latest = _DropboxFile(
+              e['id'] as String, e['rev'] as String? ?? '', modified.toLocal());
         }
       }
       if (body['has_more'] != true) break;
@@ -302,7 +368,7 @@ class DropboxSync {
         res.body.contains('scope')) {
       final scope = RegExp(r'files\.[a-z_.]+').firstMatch(res.body)?.group(0);
       throw DropboxSyncException(
-          'Dropbox 앱에 ${scope ?? '파일 읽기'} 권한이 없습니다. '
+          'Dropbox 앱에 ${scope ?? '파일'} 권한이 없습니다. '
           'Dropbox 개발자 사이트의 Permissions 탭에서 체크하고 Submit한 뒤, '
           '여기서 연결 해제 후 다시 연결해 주세요.');
     }
@@ -328,9 +394,31 @@ class DropboxSync {
 }
 
 class _DropboxFile {
-  _DropboxFile(this.id, this.modified);
+  _DropboxFile(this.id, this.rev, this.modified);
   final String id;
+  final String rev;
   final DateTime modified;
+}
+
+/// 내려받은 Scrivener 일기 파일 한 버전
+class ScrivenerDiaryFile {
+  const ScrivenerDiaryFile({
+    required this.id,
+    required this.rev,
+    required this.modified,
+    required this.rtf,
+    required this.entries,
+  });
+
+  final String id;
+
+  /// Dropbox 파일 버전. 올릴 때 이 버전일 때만 덮어씀
+  final String rev;
+  final DateTime modified;
+  final String rtf;
+
+  /// 날짜별 본문
+  final Map<DateTime, String> entries;
 }
 
 class DropboxSyncException implements Exception {

@@ -72,6 +72,149 @@ class ScrivenerRtf {
     return lines.sublist(start, end).join('\n');
   }
 
+  /// 앱 일기 중 PC 일기 파일에 보낼 것을 고릅니다.
+  ///
+  /// - 본문이 있고, PC 파일에 없는 날짜만 ([pcDays])
+  /// - 오늘([now]) 이후 날짜는 제외
+  /// - 일기 파일에는 연도가 없으므로, 파일을 지금 고쳤을 때 [parseDiary]가 같은
+  ///   날짜로 읽는 범위(지난 12개월 안, 이번 달 이후 월은 전년도)만 보냄
+  static Map<DateTime, String> pickEntriesToSend(
+      Map<DateTime, String> appEntries, Set<DateTime> pcDays, DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    final result = <DateTime, String>{};
+    for (final e in appEntries.entries) {
+      final day = DateTime(e.key.year, e.key.month, e.key.day);
+      final body = e.value.trim();
+      if (body.isEmpty || pcDays.contains(day) || day.isAfter(today)) continue;
+      final fileYear = day.month > now.month ? now.year - 1 : now.year;
+      if (day.year != fileYear) continue;
+      result[day] = body;
+    }
+    return result;
+  }
+
+  static const List<String> _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
+
+  /// 일기 파일의 날짜 줄 형식: "3월 6일, 금요일"
+  static String dateHeader(DateTime day) =>
+      '${day.month}월 ${day.day}일, ${_weekdays[day.weekday - 1]}요일';
+
+  /// 일기 파일(RTF)에 새 일기들을 날짜 순서에 맞는 자리에 끼워 넣은 RTF를 돌려줍니다.
+  ///
+  /// - 각 일기는 "날짜 줄, 본문, 빈 줄" 형태로, 날짜가 더 뒤인 첫 날짜 줄 바로 앞에 들어갑니다.
+  ///   더 뒤인 날짜가 없으면 문서 끝에 붙입니다.
+  /// - 기존 내용과 서식은 한 글자도 바꾸지 않고, 새 글만 끼워 넣습니다.
+  /// - 날짜 줄의 연도는 [parseDiary]와 같은 규칙으로 [fileModified]에서 정합니다.
+  static String insertEntries(
+      String rtf, Map<DateTime, String> entries, DateTime fileModified) {
+    if (entries.isEmpty) return rtf;
+    final lineStarts = <int>[];
+    final text = _convert(rtf, lineStarts);
+    final lines = text.split('\n');
+
+    // 기존 날짜 줄들: (날짜, RTF 위치)
+    final headers = <MapEntry<DateTime, int>>[];
+    for (var k = 0; k < lines.length && k < lineStarts.length; k++) {
+      final m = _header.firstMatch(lines[k]);
+      if (m == null) continue;
+      final month = int.parse(m.group(1)!);
+      final day = int.parse(m.group(2)!);
+      if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+      final year =
+          month > fileModified.month ? fileModified.year - 1 : fileModified.year;
+      headers.add(MapEntry(DateTime(year, month, day), lineStarts[k]));
+    }
+
+    // 위치별로 끼워 넣을 글 모으기 (같은 위치면 날짜순)
+    final sorted = entries.keys.toList()..sort();
+    final before = <int, StringBuffer>{};
+    final atEnd = <DateTime>[];
+    for (final day in sorted) {
+      int? pos;
+      for (final h in headers) {
+        if (h.key.isAfter(day) && (pos == null || h.value < pos)) pos = h.value;
+      }
+      if (pos == null) {
+        atEnd.add(day);
+      } else {
+        (before[pos] ??= StringBuffer())
+            .write('${_entryRtf(day, entries[day]!)}\\par \\par ');
+      }
+    }
+
+    final out = StringBuffer();
+    var last = 0;
+    final positions = before.keys.toList()..sort();
+    for (final pos in positions) {
+      out.write(rtf.substring(last, pos));
+      out.write('{\\uc1 ${before[pos]}}');
+      last = pos;
+    }
+
+    if (atEnd.isEmpty) {
+      out.write(rtf.substring(last));
+      return out.toString();
+    }
+
+    // 문서 끝: 마지막 '}' 앞에 붙이며, 앞 일기와 빈 줄 하나를 둠
+    final close = rtf.lastIndexOf('}');
+    final end = close < last ? rtf.length : close;
+    out.write(rtf.substring(last, end));
+    final trailing = RegExp(r'\n*$')
+        .firstMatch(text.replaceAll(RegExp(r'[ \t]+$', multiLine: true), ''))!
+        .group(0)!
+        .length;
+    final buf = StringBuffer('{\\uc1 ');
+    if (text.trim().isNotEmpty) {
+      for (var k = trailing; k < 2; k++) {
+        buf.write('\\par ');
+      }
+    }
+    for (var k = 0; k < atEnd.length; k++) {
+      if (k > 0) buf.write('\\par \\par ');
+      buf.write(_entryRtf(atEnd[k], entries[atEnd[k]]!));
+    }
+    buf.write('}');
+    out.write(buf);
+    out.write(rtf.substring(end));
+    return out.toString();
+  }
+
+  /// 일기 하나(날짜 줄 + 본문)를 RTF로. 끝에 줄바꿈은 붙이지 않음
+  static String _entryRtf(DateTime day, String body) {
+    final lines = body.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+    final trimmed = _trimBlankLines(lines);
+    return '${escape(dateHeader(day))}\\par ${escape(trimmed)}';
+  }
+
+  /// 일반 텍스트를 RTF 본문으로 (ASCII 밖의 글자는 \uN? 형식, \uc1 기준)
+  static String escape(String text) {
+    final out = StringBuffer();
+    for (final c in text.codeUnits) {
+      if (c == 0x5C) {
+        out.write('\\\\');
+      } else if (c == 0x7B) {
+        out.write('\\{');
+      } else if (c == 0x7D) {
+        out.write('\\}');
+      } else if (c == 0x0A) {
+        out.write('\\par ');
+      } else if (c == 0x09) {
+        out.write('\\tab ');
+      } else if (c == 0x0D) {
+        continue;
+      } else if (c >= 0x20 && c < 0x80) {
+        out.writeCharCode(c);
+      } else if (c < 0x20) {
+        continue; // 그 밖의 제어 문자는 버림
+      } else {
+        // UTF-16 코드 단위 그대로 (이모지는 대리 쌍 두 개로 기록)
+        out.write('\\u${c > 32767 ? c - 65536 : c}?');
+      }
+    }
+    return out.toString();
+  }
+
   /// 본문으로 출력하지 않는 RTF 그룹(글꼴표, 색상표, 문서 정보 등)
   static const Set<String> _skipDestinations = {
     'fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'footer',
@@ -103,7 +246,11 @@ class ScrivenerRtf {
   /// RTF를 일반 텍스트로 변환합니다 (서식은 버리고 글자와 줄바꿈만 남김).
   ///
   /// 한글은 \uN 으로 들어 있고, 뒤따르는 \'xx 대체 문자(\ucN 개)는 건너뜁니다.
-  static String toPlainText(String rtf) {
+  static String toPlainText(String rtf) => _convert(rtf, null);
+
+  /// [lineStarts]가 있으면 일반 텍스트 각 줄이 RTF의 어디서 시작하는지 기록합니다.
+  /// (k번째 줄 = k-1번째 줄바꿈을 만든 제어어 바로 뒤. 0번째 줄 = 첫 글자 앞)
+  static String _convert(String rtf, List<int>? lineStarts) {
     final out = StringBuffer();
     // 그룹별 상태: [건너뛰는 중?, \uc 값]
     final skipStack = <bool>[false];
@@ -113,8 +260,19 @@ class ScrivenerRtf {
 
     bool skipping() => skipStack.last;
 
+    // 지금 처리 중인 토큰의 RTF 시작·끝 위치 (줄 시작 위치 기록용)
+    var tokenStart = 0;
+    var tokenEnd = 0;
+
     void emit(String s) {
-      if (!skipping()) out.write(s);
+      if (skipping()) return;
+      if (lineStarts != null) {
+        if (lineStarts.isEmpty) lineStarts.add(tokenStart);
+        for (var k = 0; k < s.length; k++) {
+          if (s[k] == '\n') lineStarts.add(tokenEnd);
+        }
+      }
+      out.write(s);
     }
 
     var i = 0;
@@ -148,6 +306,8 @@ class ScrivenerRtf {
         if (pendingFallback > 0) {
           pendingFallback--;
         } else {
+          tokenStart = i;
+          tokenEnd = i + 1;
           emit(c);
         }
         i++;
@@ -162,7 +322,9 @@ class ScrivenerRtf {
         // \'xx : 코드페이지 바이트
         final hex = i + 4 <= n ? rtf.substring(i + 2, i + 4) : '';
         final byte = int.tryParse(hex, radix: 16);
+        tokenStart = i;
         i += 4;
+        tokenEnd = i;
         groupStart = false;
         if (pendingFallback > 0) {
           pendingFallback--;
@@ -174,7 +336,9 @@ class ScrivenerRtf {
 
       if (!_isLetter(next)) {
         // 제어 기호
+        tokenStart = i;
         i += 2;
+        tokenEnd = i;
         groupStart = false;
         switch (next) {
           case '*':
@@ -221,6 +385,8 @@ class ScrivenerRtf {
         param = int.tryParse(rtf.substring(paramStart, j));
       }
       if (j < n && rtf[j] == ' ') j++;
+      tokenStart = i;
+      tokenEnd = j;
       i = j;
 
       final wasGroupStart = groupStart;
@@ -233,7 +399,7 @@ class ScrivenerRtf {
 
       if (word == 'u' && param != null) {
         final code = param < 0 ? param + 65536 : param;
-        if (!skipping()) out.writeCharCode(code);
+        emit(String.fromCharCode(code));
         pendingFallback = ucStack.last;
         continue;
       }

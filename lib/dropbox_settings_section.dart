@@ -138,8 +138,8 @@ class _DropboxSettingsSectionState extends State<DropboxSettingsSection> {
         const SizedBox(height: 8),
         const Text(
           'PC의 Scrivener로 쓴 일기를 Dropbox에서 읽어, 앱에 본문이 비어 있는 날짜에 '
-          '채워 넣습니다. 앱에서는 에너지만 기록하면 됩니다. 앱에 이미 쓴 본문은 바꾸지 않으며, '
-          'Dropbox의 파일은 읽기만 합니다.',
+          '채워 넣습니다. 앱에서는 에너지만 기록하면 됩니다. 앱에 이미 쓴 본문은 바꾸지 않습니다. '
+          '메뉴의 "PC 일기로 보내기"를 누르면, 앱에서만 쓴 날짜의 일기를 확인 후 PC 일기 파일에 넣습니다.',
           style: TextStyle(fontSize: 14, height: 1.5),
         ),
         const SizedBox(height: 12),
@@ -199,7 +199,8 @@ class _DropboxSettingsSectionState extends State<DropboxSettingsSection> {
             '처음 한 번만 설정합니다.\n'
             '1. dropbox.com/developers/apps 에서 "Create app" → Scoped access, '
             'Full Dropbox 선택 (Scrivener 폴더를 읽으려면 필요)\n'
-            '2. Permissions 탭에서 files.metadata.read, files.content.read 체크 후 Submit\n'
+            '2. Permissions 탭에서 files.metadata.read, files.content.read, '
+            'files.content.write 체크 후 Submit\n'
             '3. Settings 탭의 App key를 아래에 입력하고 "Dropbox 로그인 열기"\n'
             '4. 브라우저에서 허용한 뒤 표시되는 코드를 복사해 붙여 넣고 "연결 완료"',
             style: TextStyle(

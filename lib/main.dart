@@ -24,6 +24,7 @@ import 'package:emotune_diary/diary_dialogs.dart';
 import 'package:emotune_diary/home_layout.dart';
 import 'package:emotune_diary/download_saver.dart';
 import 'package:emotune_diary/dropbox_sync.dart';
+import 'package:emotune_diary/scrivener_rtf.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -340,6 +341,134 @@ class _EmotionDiaryState extends State<EmotionDiary>
                 : '새로 가져올 PC 일기가 없습니다.')),
         backgroundColor:
             error == null ? Colors.grey.shade600 : Colors.orange.shade700,
+      ),
+    );
+  }
+
+  /// 앱에서 쓴 일기 중 PC 일기 파일(Scrivener)에 없는 날짜를 골라, 확인 후
+  /// 파일의 날짜 순서에 맞는 자리에 끼워 넣습니다.
+  ///
+  /// PC 파일에 이미 있는 날짜는 내용이 달라도 건드리지 않습니다.
+  Future<void> _sendToPcDiary() async {
+    if (_pcSyncing) return;
+    final messenger = ScaffoldMessenger.of(this.context);
+    void notify(String text, {bool error = false}) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(text),
+        backgroundColor:
+            error ? Colors.orange.shade700 : Colors.grey.shade600,
+      ));
+    }
+
+    if (!await _dropbox.isConnected()) {
+      notify('메뉴 > 설정에서 Dropbox를 먼저 연결해 주세요.');
+      return;
+    }
+
+    _pcSyncing = true;
+    try {
+      final ScrivenerDiaryFile file;
+      try {
+        file = await _dropbox.fetchDiaryFile();
+      } on DropboxSyncException catch (e) {
+        notify(e.message, error: true);
+        return;
+      }
+      _pcDiary = file.entries;
+      _pcLastSync = DateTime.now();
+
+      // 앱 일기 (같은 날짜에 여러 편이면 빈 줄로 이어 붙임)
+      final rows = await _database.query('diaries', orderBy: 'id ASC');
+      final appEntries = <DateTime, String>{};
+      for (final row in rows) {
+        final d = DateTime.parse(row['date'] as String);
+        final day = DateTime(d.year, d.month, d.day);
+        final text = (row['content'] as String? ?? '').trim();
+        if (text.isEmpty) continue;
+        final prev = appEntries[day];
+        appEntries[day] = prev == null ? text : '$prev\n\n$text';
+      }
+      final toSend = ScrivenerRtf.pickEntriesToSend(
+          appEntries, file.entries.keys.toSet(), DateTime.now());
+      if (toSend.isEmpty) {
+        notify('PC 일기 파일에 보낼 새 일기가 없습니다.');
+        return;
+      }
+
+      if (!mounted) return;
+      final confirmed = await _confirmSendToPc(toSend);
+      if (confirmed != true) return;
+
+      try {
+        _pcDiary = await _dropbox.appendEntries(file, toSend);
+      } on DropboxSyncException catch (e) {
+        notify(e.message, error: true);
+        return;
+      }
+      notify('${toSend.length}편을 PC 일기 파일에 넣었습니다.');
+    } catch (e) {
+      debugPrint('Send to PC diary error: $e');
+      notify('PC 일기 파일에 보내지 못했습니다.', error: true);
+    } finally {
+      _pcSyncing = false;
+    }
+  }
+
+  Future<bool?> _confirmSendToPc(Map<DateTime, String> toSend) {
+    final days = toSend.keys.toList()..sort();
+    return showDialog<bool>(
+      context: this.context,
+      builder: (context) => AlertDialog(
+        title: Text('PC 일기로 보내기', style: TextStyle(fontSize: 18)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'PC 일기 파일에 없는 ${days.length}편을 날짜 순서에 맞춰 넣습니다.',
+                style: TextStyle(fontSize: 14),
+              ),
+              SizedBox(height: 8),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final day in days)
+                      Padding(
+                        padding: EdgeInsets.symmetric(vertical: 4),
+                        child: Text(
+                          '${ScrivenerRtf.dateHeader(day)}\n'
+                          '${toSend[day]!.split('\n').first}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              SizedBox(height: 8),
+              Text(
+                'PC에서 Scrivener를 닫은 상태에서 보내 주세요. 열려 있으면 PC에서 '
+                '저장할 때 넣은 일기가 덮어써질 수 있습니다. 이전 파일은 Dropbox '
+                '버전 기록에서 되돌릴 수 있습니다.',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text('보내기'),
+          ),
+        ],
       ),
     );
   }
@@ -748,6 +877,9 @@ class _EmotionDiaryState extends State<EmotionDiary>
               case 'PC 일기':
                 _syncPcDiary();
                 break;
+              case 'PC로 보내기':
+                _sendToPcDiary();
+                break;
               case '설정':
                 Navigator.push(
                   context,
@@ -776,7 +908,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
                       ),
                       SizedBox(height: 8),
                       Text(
-                        '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 이 앱은 외부 저장소에 데이터를 저장하지 않습니다.\n* Dropbox를 연결한 경우 PC의 Scrivener 일기 파일을 읽기만 합니다.\n* API 키를 입력한 경우에만 기분·에너지 분석을 위해 일기 본문이 Anthropic API로 전송됩니다.',
+                        '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 이 앱은 외부 저장소에 데이터를 저장하지 않습니다.\n* Dropbox를 연결한 경우 PC의 Scrivener 일기 파일을 읽고, "PC 일기로 보내기"를 확인했을 때만 그 파일에 일기를 넣습니다.\n* API 키를 입력한 경우에만 기분·에너지 분석을 위해 일기 본문이 Anthropic API로 전송됩니다.',
                         style: TextStyle(fontSize: 14),
                       ),
                       SizedBox(height: 12),
@@ -838,6 +970,19 @@ class _EmotionDiaryState extends State<EmotionDiary>
                   ),
                   SizedBox(width: 8),
                   Text('PC 일기 가져오기'),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'PC로 보내기',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.cloud_upload,
+                    color: Colors.grey.shade600,
+                  ),
+                  SizedBox(width: 8),
+                  Text('PC 일기로 보내기'),
                 ],
               ),
             ),

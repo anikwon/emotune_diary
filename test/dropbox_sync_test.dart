@@ -143,7 +143,8 @@ void main() {
     expect(uri.queryParameters['client_id'], 'myKey');
     expect(uri.queryParameters['token_access_type'], 'offline');
     expect(uri.queryParameters['code_challenge_method'], 'S256');
-    expect(uri.queryParameters['scope'], 'files.metadata.read files.content.read');
+    expect(uri.queryParameters['scope'],
+        'files.metadata.read files.content.read files.content.write');
 
     await sync.completeAuth(' CODE ');
     expect(verifier, isNotNull);
@@ -174,5 +175,90 @@ void main() {
       throwsA(isA<DropboxSyncException>()
           .having((e) => e.message, 'message', contains('경로를 입력'))),
     );
+  });
+
+  group('PC 일기로 보내기', () {
+    const rtf = '{\\rtf1 \\uc1 12\\u50900? 11\\u51068?, '
+        '\\u44552?\\u50836?\\u51068?\\par hello\\par}';
+
+    MockClient client(Future<http.Response> Function(http.Request) upload) =>
+        MockClient((req) async {
+          switch (req.url.path) {
+            case '/oauth2/token':
+              return _json({'access_token': 'tok', 'expires_in': 14400});
+            case '/2/files/list_folder':
+              return _json({
+                'entries': [
+                  {
+                    '.tag': 'file',
+                    'name': 'content.rtf',
+                    'id': 'id:new',
+                    'rev': 'rev1',
+                    'client_modified': '2026-12-11T03:00:00Z',
+                  },
+                ],
+                'has_more': false,
+              });
+            case '/2/files/download':
+              return http.Response(rtf, 200);
+            case '/2/files/upload':
+              return upload(req);
+          }
+          return http.Response('not found', 404);
+        });
+
+    test('내려받은 버전 위에만 덮어쓰고 넣은 일기를 돌려줌', () async {
+      http.Request? uploaded;
+      final sync = DropboxSync(client: client((req) async {
+        uploaded = req;
+        return _json({'client_modified': '2026-12-13T00:00:00Z'});
+      }));
+      final file = await sync.fetchDiaryFile();
+      expect(file.rev, 'rev1');
+      expect(file.entries, {DateTime(2026, 12, 11): 'hello'});
+
+      final after =
+          await sync.appendEntries(file, {DateTime(2026, 12, 12): '폰에서'});
+      final arg = jsonDecode(uploaded!.headers['Dropbox-API-Arg']!);
+      expect(arg['path'], 'id:new');
+      expect(arg['mode'], {'.tag': 'update', 'update': 'rev1'});
+      expect(arg['autorename'], false);
+      // 원래 바이트가 앞부분에 그대로 있음
+      expect(latin1.decode(uploaded!.bodyBytes),
+          startsWith(rtf.substring(0, rtf.length - 1)));
+      expect(after, {
+        DateTime(2026, 12, 11): 'hello',
+        DateTime(2026, 12, 12): '폰에서',
+      });
+    });
+
+    test('그사이 PC에서 파일이 바뀌었으면 거부됨을 알림', () async {
+      final sync = DropboxSync(
+          client: client((req) async => _json(
+              {'error_summary': 'path/conflict/file/..'}, 409)));
+      final file = await sync.fetchDiaryFile();
+      expect(
+        sync.appendEntries(file, {DateTime(2026, 12, 12): 'x'}),
+        throwsA(isA<DropboxSyncException>()
+            .having((e) => e.message, 'message', contains('PC에서 일기 파일이 바뀌어'))),
+      );
+    });
+
+    test('쓰기 권한이 없으면 어떤 권한인지 알려 줌', () async {
+      final sync = DropboxSync(
+          client: client((req) async => _json({
+                'error_summary': 'missing_scope/..',
+                'error': {
+                  '.tag': 'missing_scope',
+                  'required_scope': 'files.content.write',
+                },
+              }, 401)));
+      final file = await sync.fetchDiaryFile();
+      expect(
+        sync.appendEntries(file, {DateTime(2026, 12, 12): 'x'}),
+        throwsA(isA<DropboxSyncException>().having((e) => e.message, 'message',
+            contains('files.content.write 권한이 없습니다'))),
+      );
+    });
   });
 }
