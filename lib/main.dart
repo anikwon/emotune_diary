@@ -1548,32 +1548,116 @@ class _EmotionDiaryState extends State<EmotionDiary>
   //   );
   // }
 
+  /// 일기 내보내기: 시작·끝 날짜를 고르면 그 구간(양 끝 포함)의 일기만 텍스트 파일로 저장
   Future<void> _exportDiaries() async {
-    bool? confirm = await showDialog<bool>(
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final dates = _sortedDates;
+    final firstDay = dates.isEmpty
+        ? today
+        : DateTime(dates.first.year, dates.first.month, dates.first.day);
+    // 날짜 선택 가능 범위: 첫 일기 ~ 오늘 (미래 날짜 일기가 있으면 그 날까지)
+    final lastDay = dates.isEmpty || !dates.last.isAfter(today)
+        ? today
+        : DateTime(dates.last.year, dates.last.month, dates.last.day);
+
+    final range = await showDialog<DateTimeRange>(
       context: this.context,
-      builder: (context) => AlertDialog(
-        title: Text('일기 내보내기'),
-        content: Text(DownloadSaver.isSupported
-            ? '모든 일기를 텍스트 파일로 휴대폰의 다운로드 폴더에 저장하시겠습니까?\n\n'
-                '다운로드 폴더는 파일 관리자 등 다른 앱에서도 볼 수 있습니다.'
-            : '모든 일기를 텍스트 파일로 내보내시겠습니까?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text('취소'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text('확인'),
-          ),
-        ],
-      ),
+      builder: (context) {
+        var start = firstDay;
+        var end = lastDay;
+        String fmt(DateTime d) => '${d.year}년 ${d.month}월 ${d.day}일';
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            Future<void> pick(bool isStart) async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: isStart ? start : end,
+                firstDate: firstDay,
+                lastDate: lastDay,
+              );
+              if (picked == null) return;
+              setDialogState(() {
+                if (isStart) {
+                  start = picked;
+                  if (end.isBefore(start)) end = start;
+                } else {
+                  end = picked;
+                  if (start.isAfter(end)) start = end;
+                }
+              });
+            }
+
+            return AlertDialog(
+              title: Text('일기 내보내기'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('내보낼 기간을 고르세요 (시작일·끝일 포함)'),
+                  SizedBox(height: 12),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.event),
+                    title: Text('시작 날짜'),
+                    subtitle: Text(fmt(start)),
+                    onTap: () => pick(true),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.event),
+                    title: Text('끝 날짜'),
+                    subtitle: Text(fmt(end)),
+                    onTap: () => pick(false),
+                  ),
+                  SizedBox(height: 8),
+                  Text(
+                    DownloadSaver.isSupported
+                        ? '텍스트 파일로 휴대폰의 다운로드 폴더에 저장합니다. '
+                            '다운로드 폴더는 파일 관리자 등 다른 앱에서도 볼 수 있습니다.'
+                        : '텍스트 파일로 내보냅니다.',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text('취소'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context)
+                      .pop(DateTimeRange(start: start, end: end)),
+                  child: Text('내보내기'),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
 
-    if (confirm == true) {
-      final allDiaries = await _database.query('diaries', orderBy: 'date ASC');
+    if (range != null) {
+      // 끝 날짜 하루 전체를 포함하도록 다음 날 0시 미만으로 비교
+      final endExclusive = range.end.add(Duration(days: 1));
+      final allDiaries = (await _database.query('diaries', orderBy: 'date ASC'))
+          .where((d) {
+        final date = DateTime.parse(d['date'] as String);
+        return !date.isBefore(range.start) && date.isBefore(endExclusive);
+      }).toList();
+      if (allDiaries.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(content: Text('선택한 기간에는 일기가 없습니다')),
+        );
+        return;
+      }
+
+      String fmt(DateTime d) => '${d.year}년 ${d.month}월 ${d.day}일';
       final StringBuffer buffer = StringBuffer();
-      buffer.writeln('=== EmoTune 일기장 ===\n');
+      buffer.writeln('=== EmoTune 일기장 ===');
+      buffer.writeln('기간: ${fmt(range.start)} ~ ${fmt(range.end)} '
+          '(${allDiaries.length}편)\n');
 
       for (var diary in allDiaries) {
         final date = DateTime.parse(diary['date'] as String);
@@ -1599,7 +1683,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
         bytes: utf8.encode(buffer.toString()), // 한글이 깨지지 않도록 UTF-8
         mimeType: 'text/plain',
         shareText: 'EmoTune 일기 내보내기',
-        doneMessage: '일기를 저장했습니다',
+        doneMessage: '일기 ${allDiaries.length}편을 저장했습니다',
       );
     }
   }
