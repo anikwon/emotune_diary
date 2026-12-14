@@ -35,7 +35,7 @@ class EmotuneServer {
   /// 서버의 APP_SHARED_SECRET 과 같은 값
   static const String _appSecret = String.fromEnvironment('APP_SHARED_SECRET');
 
-  static const String appVersion = '1.0.5';
+  static const String appVersion = '1.0.7';
 
   static const Duration _timeout = Duration(seconds: 40);
 

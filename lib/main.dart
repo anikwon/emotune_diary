@@ -971,7 +971,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
                   context: context,
                   builder: (context) => AboutDialog(
                     applicationName: 'EmoTune Diary',
-                    applicationVersion: '1.0.5',
+                    applicationVersion: '1.0.7',
                     applicationIcon: Image.asset(
                       'assets/icon/app_icon.png',
                       width: 50,
