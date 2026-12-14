@@ -1743,9 +1743,20 @@ class _EmotionDiaryState extends State<EmotionDiary>
     if (confirm == true) {
       try {
         // 사용자가 백업 파일을 직접 선택 (앱 전용 폴더 또는 다른 위치의 .db 파일)
-        final picked = await FilePicker.platform.pickFiles(type: FileType.any);
-        final backupPath = picked?.files.single.path;
+        final picked = await FilePicker.pickFiles(type: FileType.any);
+        final backupPath = picked.isEmpty ? null : picked.single.path;
         if (backupPath == null) return;
+
+        // SQLite 파일은 'SQLite format 3\0'으로 시작함. 내보내기 .txt 등을 고르면 여기서 걸러냄
+        final header = await File(backupPath)
+            .openRead(0, 16)
+            .fold<List<int>>([], (acc, chunk) => acc..addAll(chunk));
+        if (String.fromCharCodes(header) != 'SQLite format 3\u0000') {
+          throw Exception(
+            '일기 백업 파일이 아닙니다. '
+            'emotune_diary_backup_으로 시작하는 .db 파일을 선택해 주세요',
+          );
+        }
 
         // 기존 데이터를 닫기 전에 일기 테이블이 있는 실제 DB 파일인지 확인
         final checkDb = await openDatabase(backupPath, readOnly: true);
