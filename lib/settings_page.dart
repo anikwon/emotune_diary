@@ -98,7 +98,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(height: 8),
                 Text(
                   '일기 본문을 AI(${AiMoodService.model})가 읽고 에너지·기분을 '
-                  '각각 1~10 점수로 기록합니다. 사용하려면 본인의 Anthropic API 키가 필요합니다.',
+                  '각각 1~10 점수로 기록합니다. 기본으로 EmoTune 분석 서버를 통해 무료로 제공됩니다. '
+                  '본인 Anthropic API 키가 있다면 아래에 입력해 그 키로 분석할 수도 있습니다 (선택).',
                   style: const TextStyle(fontSize: 14, height: 1.5),
                 ),
                 const SizedBox(height: 16),

@@ -1,0 +1,4 @@
+{
+  "EMOTUNE_SERVER_URL": "https://여기에-배포한-주소.vercel.app",
+  "APP_SHARED_SECRET": "서버의 APP_SHARED_SECRET 과 같은 값"
+}

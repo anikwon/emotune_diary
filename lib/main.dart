@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:path_provider/path_provider.dart';
 import 'package:emotune_diary/graph_dialog.dart';
 import 'package:emotune_diary/donation/donation_page.dart';
+import 'package:emotune_diary/emotune_server.dart';
+import 'package:emotune_diary/feedback_dialog.dart';
 import 'package:emotune_diary/splash_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -103,6 +105,10 @@ class _EmotionDiaryState extends State<EmotionDiary>
   // AI 자동 분석 (일기 본문 → 에너지/기분 1~10)
   final AiMoodService _aiService = AiMoodService();
   final ApiKeyStore _keyStore = ApiKeyStore();
+
+  /// AI 분석을 쓸 수 있는지: EmoTune 서버가 설정된 빌드이거나, 본인 키를 넣은 경우
+  Future<bool> _aiAvailable() async =>
+      EmotuneServer.isConfigured || await _keyStore.hasKey();
 
   // PC(Scrivener)에서 쓴 일기를 Dropbox에서 가져오기
   final DropboxSync _dropbox = DropboxSync();
@@ -493,7 +499,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
   Future<String?> _addOrUpdateDiary() async {
     int? mood;
     String? moodWarning;
-    if (await _keyStore.hasKey() && _contentController.text.trim().isNotEmpty) {
+    if (await _aiAvailable() && _contentController.text.trim().isNotEmpty) {
       try {
         mood = (await _aiService.analyze(_contentController.text)).mood;
       } on AiAnalysisException catch (e) {
@@ -537,7 +543,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
   /// 사용자가 확인한 경우에만 실행합니다. 하나라도 실패하면 거기서 멈춥니다
   /// (이미 처리한 값은 유지되므로 '빈 것만'을 다시 실행하면 남은 것만 이어서 분석).
   Future<void> _backfillMood() async {
-    if (!await _keyStore.hasKey()) {
+    if (!await _aiAvailable()) {
       if (!mounted) return;
       ScaffoldMessenger.of(this.context).showSnackBar(
         SnackBar(
@@ -703,7 +709,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
       {required bool isAi, bool switchToManual = false}) async {
     AiMoodResult? result;
     String? warning;
-    if (await _keyStore.hasKey() &&
+    if (await _aiAvailable() &&
         _contentController.text.trim().isNotEmpty &&
         mounted) {
       // 분석하는 동안 진행 표시 (닫기 불가 다이얼로그)
@@ -948,6 +954,18 @@ class _EmotionDiaryState extends State<EmotionDiary>
                   MaterialPageRoute(builder: (context) => const DonationPage()),
                 );
                 break;
+              case '의견':
+                final sent = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => const FeedbackDialog(),
+                );
+                if (sent == true && context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text('의견을 보냈습니다. 고맙습니다!'),
+                    backgroundColor: Colors.grey.shade600,
+                  ));
+                }
+                break;
               case '정보':
                 showDialog(
                   context: context,
@@ -970,7 +988,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
                       ),
                       SizedBox(height: 8),
                       Text(
-                        '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 이 앱은 외부 저장소에 데이터를 저장하지 않습니다.\n* Dropbox를 연결한 경우 PC의 Scrivener 일기 파일을 읽고, "PC 일기로 보내기"를 확인했을 때만 그 파일에 일기를 넣습니다.\n* API 키를 입력한 경우에만 기분·에너지 분석을 위해 일기 본문이 Anthropic API로 전송됩니다.',
+                        '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 일기와 기록은 이 기기에만 저장됩니다.\n* 기분·에너지 분석을 위해 일기 본문이 EmoTune 분석 서버를 거쳐 Anthropic API로 전송됩니다. 서버는 본문을 저장하지 않고, 익명 사용 통계만 남깁니다.\n* Dropbox를 연결한 경우 PC의 Scrivener 일기 파일을 읽고, "PC 일기로 보내기"를 확인했을 때만 그 파일에 일기를 넣습니다.',
                         style: TextStyle(fontSize: 14),
                       ),
                       SizedBox(height: 12),
@@ -1108,6 +1126,19 @@ class _EmotionDiaryState extends State<EmotionDiary>
                   ),
                   SizedBox(width: 8),
                   Text('개발자 후원'),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: '의견',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.chat_bubble_outline,
+                    color: Colors.grey.shade600,
+                  ),
+                  SizedBox(width: 8),
+                  Text('의견 보내기'),
                 ],
               ),
             ),
@@ -1447,7 +1478,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
     // 직접 기록: 고른 에너지로 작성 화면 열기
     _selectedEmotion = pick.level!;
     // 키가 있으면 저장 때 기분 분석을 위해 본문이 전송되므로 안내 표시
-    final sendsText = await _keyStore.hasKey();
+    final sendsText = await _aiAvailable();
     if (!mounted) return;
     Navigator.push(
       this.context,
@@ -1464,7 +1495,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
   /// AI 자동 기록용 작성 화면 열기.
   /// API 키가 없으면 작성 화면 대신 설정 화면으로 안내합니다.
   Future<void> _openAiWritePage() async {
-    if (!await _keyStore.hasKey()) {
+    if (!await _aiAvailable()) {
       if (!mounted) return;
       final goSettings = await showDialog<bool>(
         context: this.context,

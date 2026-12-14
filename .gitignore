@@ -46,3 +46,6 @@ app.*.map.json
 /android/app/.cxx/
 /android/gradle/native/
 /android/gradle/wrapper/dists/
+
+# 서버 주소·앱 공유 값 (빌드 때 --dart-define-from-file 로 넣음). 절대 커밋하지 않음
+dart_defines.json

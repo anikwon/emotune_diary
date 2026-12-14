@@ -1,5 +1,9 @@
 // lib/donation/donation_page.dart
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import '../emotune_server.dart';
 
 /// true이면 결제를 하지 않고 화면과 흐름만 시험합니다.
 /// 실제 결제를 연결할 때는 false로 바꾸고 TODO 부분을 채웁니다.
@@ -96,6 +100,8 @@ class _DonationPageState extends State<DonationPage> {
 
     if (confirmed == true) {
       setState(() => _donated.add(tier.productId));
+      // 관리자 페이지 집계용 (서버는 아직 모두 '테스트'로 기록). 실패해도 무시
+      unawaited(EmotuneServer().reportDonation(tier.productId));
       _showSnack('후원해 주셔서 고마워요. 덕분에 앱을 계속 가꿔 갈 수 있어요.');
     }
   }

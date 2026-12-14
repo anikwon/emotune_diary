@@ -5,23 +5,33 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import 'api_key_store.dart';
+import 'emotune_server.dart';
 import 'energy_scale.dart';
 
-/// 일기 본문을 Anthropic Messages API로 보내 에너지/기분 점수(1~10)를 받아오는 서비스.
+/// 일기 본문을 분석해 에너지/기분 점수(1~10)를 받아오는 서비스.
+///
+/// 분석 경로
+/// - 기본: EmoTune 서버([EmotuneServer])가 개발자 키로 Anthropic API를 대신 부름
+/// - 설정에서 본인 Anthropic 키를 넣은 경우: 그 키로 Anthropic API를 직접 부름
 ///
 /// 개인정보 관련 동작
-/// - 이 클래스의 [analyze]를 호출할 때만 일기 본문이 외부(Anthropic API)로 전송됩니다.
-/// - 응답으로 받은 숫자 두 개만 기기 내부 DB에 저장하며, 앱이 별도 서버에
-///   일기 원문을 저장하는 일은 없습니다.
+/// - 이 클래스의 [analyze]를 호출할 때만 일기 본문이 외부로 전송됩니다.
+/// - 응답으로 받은 숫자 두 개만 기기 내부 DB에 저장하며, EmoTune 서버도
+///   일기 원문을 저장하지 않습니다.
 ///
 /// Dart용 공식 Anthropic SDK가 없어서 REST API를 http 패키지로 직접 호출합니다.
 class AiMoodService {
-  AiMoodService({http.Client? client, ApiKeyStore? keyStore})
-      : _client = client ?? http.Client(),
-        _keyStore = keyStore ?? ApiKeyStore();
+  AiMoodService({
+    http.Client? client,
+    ApiKeyStore? keyStore,
+    EmotuneServer? server,
+  })  : _client = client ?? http.Client(),
+        _keyStore = keyStore ?? ApiKeyStore(),
+        _server = server ?? EmotuneServer(client: client);
 
   final http.Client _client;
   final ApiKeyStore _keyStore;
+  final EmotuneServer _server;
 
   static final Uri _endpoint =
       Uri.parse('https://api.anthropic.com/v1/messages');
@@ -73,10 +83,7 @@ class AiMoodService {
     }
 
     final apiKey = await _keyStore.read();
-    if (apiKey == null) {
-      throw const AiAnalysisException(
-          'API 키가 없습니다. 메뉴 > 설정에서 Anthropic API 키를 입력해 주세요.');
-    }
+    if (apiKey == null) return _analyzeViaServer(text);
 
     final body = jsonEncode({
       'model': model,
@@ -130,6 +137,26 @@ class AiMoodService {
       throw const AiAnalysisException('AI 응답을 읽을 수 없습니다.');
     }
     return parseResponse(decoded);
+  }
+
+  /// EmoTune 서버로 분석 (개발자 키 사용)
+  Future<AiMoodResult> _analyzeViaServer(String text) async {
+    if (!EmotuneServer.isConfigured) {
+      throw const AiAnalysisException(
+          'AI 분석 서버가 설정되지 않았습니다. 메뉴 > 설정에서 본인 Anthropic API 키를 입력하면 그 키로 분석합니다.');
+    }
+    final Map<String, dynamic> json;
+    try {
+      json = await _server.post('/api/mood', {'text': text});
+    } on EmotuneServerException catch (e) {
+      throw AiAnalysisException(e.message);
+    }
+    final energy = json['energy'];
+    final mood = json['mood'];
+    if (!EnergyScale.isValidScore(energy) || !EnergyScale.isValidScore(mood)) {
+      throw const AiAnalysisException('AI 응답 형식이 올바르지 않습니다.');
+    }
+    return AiMoodResult(energy: energy as int, mood: mood as int);
   }
 
   /// Messages API 응답(JSON)에서 점수를 꺼내 검증합니다.

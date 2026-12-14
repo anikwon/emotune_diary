@@ -5,6 +5,7 @@
 import 'package:emotune_diary/api_key_store.dart';
 import 'package:emotune_diary/diary_dialogs.dart';
 import 'package:emotune_diary/donation/donation_page.dart';
+import 'package:emotune_diary/feedback_dialog.dart';
 import 'package:emotune_diary/graph_dialog.dart';
 import 'package:emotune_diary/home_layout.dart';
 import 'package:emotune_diary/main.dart' show DiaryWritePage;
@@ -218,6 +219,14 @@ void main() {
       testWidgets('개발자 후원 화면', (tester) async {
         applyScreen(tester, s);
         await tester.pumpWidget(const MaterialApp(home: DonationPage()));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('의견 보내기 창', (tester) async {
+        applyScreen(tester, s);
+        await openDialog(tester, (_) => const FeedbackDialog());
+        await tester.enterText(find.byType(TextField), '긴 의견 ' * 100);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       });

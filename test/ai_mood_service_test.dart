@@ -1,4 +1,5 @@
 import 'package:emotune_diary/ai_mood_service.dart';
+import 'package:emotune_diary/api_key_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Messages API 응답 모양을 흉내 낸 Map
@@ -67,4 +68,21 @@ void main() {
       }
     });
   });
+
+  group('분석 경로', () {
+    test('본인 키가 없고 서버 주소 없이 빌드하면 안내 문구로 실패 (전송 없음)', () async {
+      final service = AiMoodService(keyStore: _NoKeyStore());
+      await expectLater(
+        service.analyze('오늘은 기분이 좋았다'),
+        throwsA(isA<AiAnalysisException>().having(
+            (e) => e.message, 'message', contains('서버가 설정되지 않았습니다'))),
+      );
+    });
+  });
+}
+
+/// 저장된 본인 키가 없는 상태
+class _NoKeyStore extends ApiKeyStore {
+  @override
+  Future<String?> read() async => null;
 }
