@@ -692,20 +692,62 @@ class _EmotionDiaryState extends State<EmotionDiary>
     return null;
   }
 
-  /// 일기 수정 저장.
+  /// 일기 수정 저장. API 키가 있으면 수정한 본문을 AI로 다시 분석해 점수를 갱신합니다.
   ///
-  /// [switchToManual]이 true면(AI 기록의 에너지를 사용자가 직접 바꾼 경우)
-  /// AI 에너지 점수를 지우고 직접 기록으로 전환합니다. 기분 점수는 그대로 둡니다.
+  /// - AI 기록(에너지를 그대로 둔 경우): 에너지·기분 점수와 5단계 에너지를 모두 새 결과로 바꿈
+  /// - 직접 기록, 또는 [switchToManual]이 true(AI 기록의 에너지를 사용자가 직접 바꾼 경우):
+  ///   사용자가 고른 에너지는 그대로 두고 기분 점수만 새 결과로 바꿈
+  /// - 키가 없거나 분석에 실패해도 본문은 저장하고, 기존 점수는 그대로 둠
   Future<void> _updateDiaryContent(int id, String emotion,
-      {bool switchToManual = false}) async {
+      {required bool isAi, bool switchToManual = false}) async {
+    AiMoodResult? result;
+    String? warning;
+    if (await _keyStore.hasKey() &&
+        _contentController.text.trim().isNotEmpty &&
+        mounted) {
+      // 분석하는 동안 진행 표시 (닫기 불가 다이얼로그)
+      showDialog(
+        context: this.context,
+        barrierDismissible: false,
+        builder: (context) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: Row(
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(width: 20),
+                Expanded(child: Text('AI가 수정한 일기를 분석 중...')),
+              ],
+            ),
+          ),
+        ),
+      );
+      try {
+        result = await _aiService.analyze(_contentController.text);
+      } on AiAnalysisException catch (e) {
+        warning = '본문은 저장했지만 AI 재분석은 실패해 이전 점수를 유지합니다: ${e.message}';
+      } finally {
+        if (mounted) {
+          Navigator.of(this.context, rootNavigator: true).pop(); // 진행 다이얼로그 닫기
+        }
+      }
+    }
+    final keepAiEnergy = isAi && !switchToManual;
+
     await _database.update(
       'diaries',
       {
         'content': _contentController.text,
-        'emotion': emotion,
+        'emotion': (keepAiEnergy && result != null)
+            ? EnergyScale.energyLevelFromScore(result.energy)
+            : emotion,
         if (switchToManual) ...{
           'energy': null,
           'source': EntrySource.manual,
+        },
+        if (result != null) ...{
+          'mood': result.mood,
+          if (keepAiEnergy) 'energy': result.energy,
         },
       },
       where: 'id = ?',
@@ -713,6 +755,15 @@ class _EmotionDiaryState extends State<EmotionDiary>
     );
     await _playClickSound(); // 클릭 사운드 재생
     _loadDiaryEntries();
+
+    if (warning != null && mounted) {
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text(warning),
+          backgroundColor: Colors.orange.shade700,
+        ),
+      );
+    }
   }
 
   Future<void> _deleteDiary(int id) async {
@@ -1427,7 +1478,8 @@ class _EmotionDiaryState extends State<EmotionDiary>
         // AI 기록이면 분석 점수와, 에너지를 직접 바꾸면 어떻게 되는지 안내
         aiInfo: isAi
             ? 'AI 분석 기록 · 에너지 ${diary['energy']} / 기분 ${diary['mood']}\n'
-                '에너지를 직접 바꾸면 직접 기록으로 바뀝니다 (기분 점수는 유지).'
+                '저장하면 AI가 다시 분석해 점수를 갱신합니다.\n'
+                '에너지를 직접 바꾸면 직접 기록으로 바뀌고, 기분 점수만 갱신합니다.'
             : (MoodAnalyzer.isRecorded(originalEmotion)
                 ? null
                 : 'PC 일기에서 가져온 일기입니다. 그날의 에너지를 골라 주세요.'),
@@ -1438,6 +1490,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
     await _updateDiaryContent(
       id,
       newEmotion,
+      isAi: isAi,
       // AI 기록인데 에너지를 바꿨으면 직접 기록으로 전환
       switchToManual: isAi && newEmotion != originalEmotion,
     );
