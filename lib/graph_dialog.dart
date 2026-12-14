@@ -411,16 +411,36 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
       lineBarsData: bars,
       lineTouchData: LineTouchData(
         touchTooltipData: LineTouchTooltipData(
+          // 기본 배경(청회색)에 초록·파랑 글자는 잘 안 보여서
+          // 흰 배경 + 진한 글자로 바꾸고, 계열 색은 앞의 점으로만 표시
+          tooltipBgColor: Colors.white,
+          tooltipBorder: BorderSide(color: Colors.grey.shade400),
+          tooltipRoundedRadius: 8,
+          maxContentWidth: 200,
+          fitInsideHorizontally: true,
+          fitInsideVertically: true,
           getTooltipItems: (spots) => spots.map((spot) {
             final s = barSeries[spot.barIndex];
             // 그날 기록이 정수면 단계 이름(예: 기분 기록 높음),
             // 7일 평균이나 같은 날 여러 기록의 평균은 숫자(예: 에너지 7일 평균 3.4)
             final isStep = !s.isTrend && spot.y == spot.y.roundToDouble();
+            final label = isStep
+                ? '${s.name} ${EnergyScale.stepLabels[spot.y.round() - 1]}'
+                : '${s.name} ${spot.y.toStringAsFixed(1)}';
             return LineTooltipItem(
-              isStep
-                  ? '${s.name} ${EnergyScale.stepLabels[spot.y.round() - 1]}'
-                  : '${s.name} ${spot.y.toStringAsFixed(1)}',
-              TextStyle(color: s.color, fontWeight: FontWeight.bold),
+              '',
+              const TextStyle(fontSize: 13),
+              textAlign: TextAlign.left,
+              children: [
+                TextSpan(text: '● ', style: TextStyle(color: s.color)),
+                TextSpan(
+                  text: label,
+                  style: TextStyle(
+                    color: Colors.grey.shade900,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             );
           }).toList(),
         ),
