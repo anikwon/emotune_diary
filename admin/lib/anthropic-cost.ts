@@ -16,7 +16,7 @@ export type AnthropicCost =
  * (남은 선불 크레딧 잔액은 이 API로 알 수 없음 → 콘솔 결제 화면에서 확인)
  */
 export async function fetchMonthCost(now: Date): Promise<AnthropicCost> {
-  const adminKey = process.env.ANTHROPIC_ADMIN_KEY;
+  const adminKey = process.env.ANTHROPIC_ADMIN_KEY?.trim();
   if (!adminKey) {
     return { available: false, reason: "ANTHROPIC_ADMIN_KEY 가 설정되지 않아 실제 청구 비용은 표시하지 않습니다." };
   }

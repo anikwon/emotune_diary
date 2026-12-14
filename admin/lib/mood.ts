@@ -35,8 +35,8 @@ let client: Anthropic | undefined;
 
 /** 일기 본문을 분석해 점수를 돌려줍니다. 본문은 이 함수 밖으로 저장되거나 기록되지 않습니다. */
 export async function analyzeDiary(text: string): Promise<MoodOutcome> {
-  // ANTHROPIC_API_KEY 환경 변수를 SDK가 읽음 (재시도 2회는 SDK 기본값)
-  client ??= new Anthropic();
+  // 환경 변수에 붙여 넣을 때 끝에 줄바꿈이 섞이는 경우가 있어 앞뒤 공백 제거 (재시도 2회는 SDK 기본값)
+  client ??= new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY?.trim() });
 
   const response = await client.messages.create({
     model: MOOD_MODEL,

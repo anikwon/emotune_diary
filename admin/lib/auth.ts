@@ -12,17 +12,18 @@ function safeEqual(a: string, b: string): boolean {
  * (APK에서 값을 꺼낼 수 있으므로 완벽한 보호는 아니고, 한도와 함께 쓰는 1차 장치)
  */
 export function isFromApp(request: Request): boolean {
-  const secret = process.env.APP_SHARED_SECRET;
+  // 터미널에 붙여 넣을 때 끝에 줄바꿈·공백이 함께 저장되는 경우가 있어 앞뒤 공백은 무시
+  const secret = process.env.APP_SHARED_SECRET?.trim();
   if (!secret) return true;
-  return safeEqual(request.headers.get("x-emotune-app") ?? "", secret);
+  return safeEqual((request.headers.get("x-emotune-app") ?? "").trim(), secret);
 }
 
 /** 관리자 요청인지 확인. ADMIN_PASSWORD 가 없으면 항상 거절 */
 export function isAdmin(request: Request): boolean {
-  const password = process.env.ADMIN_PASSWORD;
+  const password = process.env.ADMIN_PASSWORD?.trim();
   if (!password) return false;
   const header = request.headers.get("authorization") ?? "";
-  const given = header.startsWith("Bearer ") ? header.slice(7) : "";
+  const given = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
   return given.length > 0 && safeEqual(given, password);
 }
 
