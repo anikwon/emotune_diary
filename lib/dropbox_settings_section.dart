@@ -165,10 +165,12 @@ class _DropboxSettingsSectionState extends State<DropboxSettingsSection> {
           controller: _pathController,
           autocorrect: false,
           enableSuggestions: false,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Dropbox 안의 Scrivener 프로젝트 경로',
-            hintText: DropboxSync.examplePath,
-            border: OutlineInputBorder(),
+            // 예시가 진한 글자로 보이면 이미 입력된 값으로 착각하므로 흐리게 + '예:'
+            hintText: '예: ${DropboxSync.examplePath}',
+            hintStyle: TextStyle(color: Colors.grey.shade400),
+            border: const OutlineInputBorder(),
           ),
         ),
         if (_connected) ...[
