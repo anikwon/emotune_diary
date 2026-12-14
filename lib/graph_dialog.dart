@@ -156,7 +156,9 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
       ];
       if (spots.isEmpty) continue;
       barSeries.add(s);
-      bars.add(s.isTrend ? _trendBar(s, spots) : _dailyDotsBar(s, spots));
+      bars.add(s.isTrend
+          ? _trendBar(s, _breakAtGaps(spots))
+          : _dailyDotsBar(s, spots));
     }
 
     // 레이아웃 깨짐 방지: 창 높이를 고정하지 않고 내용 전체를 스크롤 가능하게 하며,
@@ -270,6 +272,23 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
         ),
       ),
     );
+  }
+
+  /// 기록 없는 날이 이 일수보다 길게 이어지면 추세선을 끊음
+  static const int _maxGapDays = 3;
+
+  /// 이웃한 기록 사이에 빈 날이 [_maxGapDays]일보다 많으면 그 사이에
+  /// [FlSpot.nullSpot]을 넣어 선을 끊습니다. 없는 기간의 값을 직선으로
+  /// 지어내 보이지 않게 하고, 기록이 빈 기간을 빈칸으로 드러내기 위함입니다.
+  static List<FlSpot> _breakAtGaps(List<FlSpot> spots) {
+    final result = <FlSpot>[];
+    for (final spot in spots) {
+      if (result.isNotEmpty && spot.x - result.last.x - 1 > _maxGapDays) {
+        result.add(FlSpot.nullSpot);
+      }
+      result.add(spot);
+    }
+    return result;
   }
 
   /// 7일 이동평균: 부드러운 굵은 곡선 (점 없음)
