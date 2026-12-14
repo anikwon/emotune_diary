@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.vercel/
+next-env.d.ts
+*.tsbuildinfo
+# 키·비밀번호가 들어가는 파일. 절대 커밋하지 않음
+.env
+.env*.local
