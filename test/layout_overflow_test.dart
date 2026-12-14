@@ -97,7 +97,7 @@ List<Map<String, dynamic>> sampleRows() {
   final today = DateTime.now();
   const levels = ['매우 높음', '매우 낮음', '높음', '낮음', '보통'];
   return [
-    for (var i = 0; i < 100; i++) // 3개월 범위를 채우도록 100일치
+    for (var i = 0; i < 100; i++) // 그래프를 여러 2주 페이지로 넘겨 볼 수 있도록 100일치
       {
         'date': today.subtract(Duration(days: i)).toString(),
         'emotion': levels[i % levels.length],
@@ -187,25 +187,32 @@ void main() {
         });
       }
 
-      for (final range in GraphRange.values) {
-        testWidgets('그래프 창 (${range.label})', (tester) async {
-          applyScreen(tester, s);
-          await openDialog(
-            tester,
-            (_) => MoodGraphDialog(diaryEntries: sampleRows()),
-          );
-          // 기본은 최근 2주. 다른 범위는 토글 버튼을 눌러 전환
-          final toggle = tester.widget<SegmentedButton<GraphRange>>(
-            find.byType(SegmentedButton<GraphRange>),
-          );
-          expect(toggle.selected, {GraphRange.twoWeeks});
-          if (range != GraphRange.twoWeeks) {
-            await tester.tap(find.text(range.label));
-            await tester.pumpAndSettle();
-          }
-          expect(tester.takeException(), isNull);
-        });
-      }
+      testWidgets('그래프 창 (오늘 페이지, 이전 페이지)', (tester) async {
+        applyScreen(tester, s);
+        await openDialog(
+          tester,
+          (_) => MoodGraphDialog(diaryEntries: sampleRows()),
+        );
+        // 처음엔 오늘이 끝나는 2주: 돌아가기 버튼 없음
+        expect(find.text('2주간 변화'), findsOneWidget);
+        expect(find.text('오늘 날짜로 돌아가기'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        // 오른쪽으로 밀어 이전 2주로 → 돌아가기 버튼 표시
+        // 키보드가 올라온 작은 가로 화면에서는 그래프가 화면 밖일 수 있어 먼저 스크롤
+        await tester.ensureVisible(find.byType(PageView));
+        await tester.pumpAndSettle();
+        await tester.fling(find.byType(PageView), const Offset(400, 0), 1000);
+        await tester.pumpAndSettle();
+        expect(find.text('오늘 날짜로 돌아가기'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 돌아가기 → 다시 오늘 페이지
+        await tester.ensureVisible(find.text('오늘 날짜로 돌아가기'));
+        await tester.tap(find.text('오늘 날짜로 돌아가기'));
+        await tester.pumpAndSettle();
+        expect(find.text('오늘 날짜로 돌아가기'), findsNothing);
+      });
 
       testWidgets('설정 화면', (tester) async {
         applyScreen(tester, s);

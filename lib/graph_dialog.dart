@@ -11,31 +11,6 @@ import 'package:share_plus/share_plus.dart';
 import 'daily_aggregator.dart';
 import 'energy_scale.dart';
 
-/// 그래프 표시 범위
-enum GraphRange {
-  twoWeeks(14, '최근 2주', labelEvery: 2, dotRadius: 3.5),
-  threeMonths(90, '최근 3개월', labelEvery: 15, dotRadius: 2);
-
-  const GraphRange(
-    this.days,
-    this.label, {
-    required this.labelEvery,
-    required this.dotRadius,
-  });
-
-  /// 오늘을 포함해 보여줄 날 수
-  final int days;
-
-  /// 토글 버튼에 표시할 이름
-  final String label;
-
-  /// 아래쪽 날짜 라벨 간격(일). 라벨이 겹치지 않도록 기간이 길수록 넓게
-  final int labelEvery;
-
-  /// 그날 기록을 나타내는 점 크기. 3개월(최대 90개)은 점이 빽빽하므로 작게
-  final double dotRadius;
-}
-
 /// 그래프에 그릴 계열 하나의 정보
 class _Series {
   const _Series(this.name, this.color, this.valueOf, {required this.isTrend});
@@ -70,8 +45,14 @@ class MoodGraphDialog extends StatefulWidget {
 class _MoodGraphDialogState extends State<MoodGraphDialog> {
   final GlobalKey _graphKey = GlobalKey();
 
-  /// 처음 열 때 기본 범위: 최근 2주
-  GraphRange _range = GraphRange.twoWeeks;
+  /// 한 페이지에 보여줄 날 수 (2주)
+  static const int _pageDays = 14;
+
+  /// 아래쪽 날짜 라벨 간격(일). 페이지 끝 날짜부터 거꾸로 셈
+  static const int _labelEvery = 2;
+
+  /// 그날 기록을 나타내는 점 크기
+  static const double _dotRadius = 3.5;
 
   static final Color _energyColor = Colors.green.shade600;
   static final Color _moodColor = Colors.blue.shade600;
@@ -87,36 +68,90 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
   /// 이동평균 기간(일)
   static const int _windowDays = 7;
 
-  /// 오늘 날짜 (시각 제거)
-  DateTime get _today => DailyAggregator.dateOnly(DateTime.now());
+  /// 창을 연 날 (시각 제거). 창이 열려 있는 동안 자정이 지나도 페이지가 흔들리지 않게 고정
+  late final DateTime _today;
 
-  /// 그래프 x=0 에 해당하는 날짜
-  DateTime get _rangeStart => _today.subtract(Duration(days: _range.days - 1));
+  /// 기록이 있는 가장 오래된 날부터 오늘까지의 날짜별 값과 7일 이동평균
+  late final List<DailyPoint> _daily;
+  late final List<DailyPoint> _trend;
 
-  /// 날짜별 값(daily)과 7일 이동평균(trend)을 계산해, 표시 범위 안의 것만 돌려줍니다.
-  ({List<DailyPoint> daily, List<DailyPoint> trend}) _points() {
+  /// 페이지 수. 마지막 페이지(= _pageCount - 1)가 오늘이 끝나는 2주
+  late final int _pageCount;
+
+  late final PageController _pageController;
+
+  /// 지금 보고 있는 페이지 (0 = 가장 오래된 2주)
+  late int _pageIndex;
+
+  bool get _onTodayPage => _pageIndex == _pageCount - 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _today = DailyAggregator.dateOnly(DateTime.now());
+
     final records =
         widget.diaryEntries.map((row) => ScoreRecord.fromRow(row)).toList();
+    // 오늘 이후 날짜(잘못 저장된 기록)는 aggregate에서 빠지므로, 시작일도 오늘까지만 봄
+    DateTime? oldest;
+    for (final r in records) {
+      final day = DailyAggregator.dateOnly(r.date);
+      if (day.isAfter(_today)) continue;
+      if (oldest == null || day.isBefore(oldest)) oldest = day;
+    }
+    final first = oldest ?? _today;
 
-    // 범위 첫날의 이동평균에도 그 이전 6일 기록이 반영되도록 6일 앞에서부터 집계
-    final daily = DailyAggregator.aggregate(
-      records,
-      from: _rangeStart.subtract(const Duration(days: _windowDays - 1)),
-      to: _today,
-    );
-    final trend = DailyAggregator.movingAverage(daily, windowDays: _windowDays);
+    // 전체 기간을 한 번에 집계. 첫 기록 날도 이동평균 계산에 문제없음
+    _daily = DailyAggregator.aggregate(records, from: first, to: _today);
+    _trend = DailyAggregator.movingAverage(_daily, windowDays: _windowDays);
 
-    bool inRange(DailyPoint p) => !p.date.isBefore(_rangeStart);
-    return (
-      daily: daily.where(inRange).toList(),
-      trend: trend.where(inRange).toList(),
-    );
+    final spanDays = _daysBetween(first, _today) + 1;
+    _pageCount = (spanDays + _pageDays - 1) ~/ _pageDays;
+    _pageIndex = _pageCount - 1;
+    _pageController = PageController(initialPage: _pageIndex);
   }
 
-  /// 날짜 → x 좌표 (범위 시작일로부터 며칠째인지)
-  double _xOf(DateTime day) =>
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  static int _daysBetween(DateTime from, DateTime to) =>
       // 서머타임 등으로 23/25시간인 날이 있어도 반올림으로 정확한 일수를 얻음
-      (day.difference(_rangeStart).inHours / 24).roundToDouble();
+      (to.difference(from).inHours / 24).round();
+
+  /// [page]의 마지막 날. 마지막 페이지는 오늘, 한 페이지 앞은 14일 전...
+  DateTime _pageEnd(int page) =>
+      _today.subtract(Duration(days: (_pageCount - 1 - page) * _pageDays));
+
+  /// [page]의 첫날 (그래프 x=0)
+  DateTime _pageStart(int page) =>
+      _pageEnd(page).subtract(const Duration(days: _pageDays - 1));
+
+  /// 페이지 기간 표시. 예) 2026.12.1 – 12.14
+  String _pageRangeText(int page) {
+    final s = _pageStart(page);
+    final e = _pageEnd(page);
+    final end = s.year == e.year
+        ? '${e.month}.${e.day}'
+        : '${e.year}.${e.month}.${e.day}';
+    return '${s.year}.${s.month}.${s.day} – $end';
+  }
+
+  void _goToPage(int page) {
+    if (page < 0 || page >= _pageCount) return;
+    // 멀리 떨어진 페이지는 여러 장을 넘기는 애니메이션 대신 바로 이동
+    if ((page - _pageIndex).abs() > 2) {
+      _pageController.jumpToPage(page);
+    } else {
+      _pageController.animateToPage(
+        page,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOut,
+      );
+    }
+  }
 
   Future<void> _captureAndShareGraph() async {
     try {
@@ -140,19 +175,24 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final points = _points();
-    final maxX = (_range.days - 1).toDouble();
+  /// [page] 기간의 그래프. 기록이 없으면 안내 문구
+  Widget _buildPage(int page) {
+    final start = _pageStart(page);
+    final end = _pageEnd(page);
+    bool inPage(DailyPoint p) =>
+        !p.date.isBefore(start) && !p.date.isAfter(end);
+    // 날짜 → x 좌표 (페이지 첫날로부터 며칠째인지)
+    double xOf(DateTime day) => _daysBetween(start, day).toDouble();
 
     // 계열마다 값이 있는 날만 점으로 만듦. 값이 하나도 없는 계열은 그리지 않음
     final bars = <LineChartBarData>[];
     final barSeries = <_Series>[]; // bars와 같은 순서 (툴팁에서 사용)
     for (final s in _series) {
-      final source = s.isTrend ? points.trend : points.daily;
+      final source = s.isTrend ? _trend : _daily;
       final spots = [
         for (final p in source)
-          if (s.valueOf(p) != null) FlSpot(_xOf(p.date), s.valueOf(p)!),
+          if (inPage(p) && s.valueOf(p) != null)
+            FlSpot(xOf(p.date), s.valueOf(p)!),
       ];
       if (spots.isEmpty) continue;
       barSeries.add(s);
@@ -161,6 +201,14 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
           : _dailyDotsBar(s, spots));
     }
 
+    if (bars.isEmpty) {
+      return const Center(child: Text('이 기간에는 기록이 없습니다'));
+    }
+    return LineChart(_chartData(bars, barSeries, page));
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // 레이아웃 깨짐 방지: 창 높이를 고정하지 않고 내용 전체를 스크롤 가능하게 하며,
     // 그래프 높이만 화면 크기에 맞춰 정합니다. (가로 화면에서 고정 높이 창이 넘치던 문제)
     final size = MediaQuery.sizeOf(context);
@@ -203,36 +251,49 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
                 ],
               ),
               const SizedBox(height: 8),
-              // 주/월 토글
-              SegmentedButton<GraphRange>(
-                segments: [
-                  for (final r in GraphRange.values)
-                    ButtonSegment(
-                      value: r,
-                      label: Text(r.label),
+              // 2주 단위 이동: 좌우로 밀거나 화살표 버튼
+              Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.chevron_left),
+                    tooltip: '이전 2주',
+                    onPressed:
+                        _pageIndex > 0 ? () => _goToPage(_pageIndex - 1) : null,
+                  ),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        const Text(
+                          '2주간 변화',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          _pageRangeText(_pageIndex),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.chevron_right),
+                    tooltip: '다음 2주',
+                    onPressed:
+                        _onTodayPage ? null : () => _goToPage(_pageIndex + 1),
+                  ),
                 ],
-                selected: {_range},
-                showSelectedIcon: false,
-                onSelectionChanged: (s) => setState(() => _range = s.first),
-                // 앱 테마의 짙은 회색(primary/secondary = grey.shade800)이 그대로 쓰이면
-                // 선택된 칸이 너무 어두워 글자가 잘 안 보이므로 옅은 회색으로 지정
-                style: ButtonStyle(
-                  backgroundColor: WidgetStateProperty.resolveWith(
-                    (states) => states.contains(WidgetState.selected)
-                        ? Colors.grey.shade300
-                        : Colors.white,
-                  ),
-                  foregroundColor: WidgetStateProperty.resolveWith(
-                    (states) => states.contains(WidgetState.selected)
-                        ? Colors.grey.shade900
-                        : Colors.grey.shade600,
-                  ),
-                  side: WidgetStatePropertyAll(
-                    BorderSide(color: Colors.grey.shade300),
-                  ),
-                ),
               ),
+              if (!_onTodayPage)
+                TextButton.icon(
+                  onPressed: () => _goToPage(_pageCount - 1),
+                  icon: const Icon(Icons.today, size: 18),
+                  label: const Text('오늘 날짜로 돌아가기'),
+                ),
               const SizedBox(height: 12),
               RepaintBoundary(
                 key: _graphKey,
@@ -246,9 +307,13 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
                       const SizedBox(height: 8),
                       SizedBox(
                         height: chartHeight,
-                        child: bars.isEmpty
-                            ? const Center(child: Text('이 기간에는 기록이 없습니다'))
-                            : LineChart(_chartData(bars, barSeries, maxX)),
+                        // 왼쪽 = 과거, 오른쪽 = 최근. 처음엔 오늘이 끝나는 2주
+                        child: PageView.builder(
+                          controller: _pageController,
+                          itemCount: _pageCount,
+                          onPageChanged: (i) => setState(() => _pageIndex = i),
+                          itemBuilder: (context, page) => _buildPage(page),
+                        ),
                       ),
                     ],
                   ),
@@ -313,7 +378,7 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
         dotData: FlDotData(
           show: true,
           getDotPainter: (spot, percent, bar, index) => FlDotCirclePainter(
-            radius: _range.dotRadius,
+            radius: _dotRadius,
             color: s.color.withValues(alpha: 0.35),
             strokeWidth: 0,
           ),
@@ -323,10 +388,11 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
   LineChartData _chartData(
     List<LineChartBarData> bars,
     List<_Series> barSeries,
-    double maxX,
+    int page,
   ) {
-    // 아래쪽 날짜 라벨 간격: 2주 = 2일마다, 3개월 = 15일마다 (오늘 기준)
-    final labelEvery = _range.labelEvery;
+    const maxX = _pageDays - 1.0;
+    final start = _pageStart(page);
+    final isTodayPage = page == _pageCount - 1;
 
     return LineChartData(
       minX: 0,
@@ -390,17 +456,17 @@ class _MoodGraphDialogState extends State<MoodGraphDialog> {
             reservedSize: 28,
             getTitlesWidget: (value, meta) {
               final x = value.round();
-              // 오늘(마지막 칸)은 항상 표시, 나머지는 간격에 맞을 때만
+              // 마지막 칸은 항상 표시, 나머지는 간격에 맞을 때만
               final isLast = x == maxX.round();
               final fromEnd = maxX.round() - x;
-              if (!isLast && fromEnd % labelEvery != 0) {
+              if (!isLast && fromEnd % _labelEvery != 0) {
                 return const SizedBox.shrink();
               }
-              final date = _rangeStart.add(Duration(days: x));
+              final date = DateTime(start.year, start.month, start.day + x);
               return Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
-                  isLast ? '오늘' : '${date.month}/${date.day}',
+                  isLast && isTodayPage ? '오늘' : '${date.month}/${date.day}',
                   style: const TextStyle(fontSize: 10),
                 ),
               );
