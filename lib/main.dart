@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:path_provider/path_provider.dart';
 import 'package:emotune_diary/graph_dialog.dart';
+import 'package:emotune_diary/donation/donation_page.dart';
 import 'package:emotune_diary/splash_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -941,6 +942,12 @@ class _EmotionDiaryState extends State<EmotionDiary>
                   MaterialPageRoute(builder: (context) => SettingsPage()),
                 );
                 break;
+              case '후원':
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (context) => const DonationPage()),
+                );
+                break;
               case '정보':
                 showDialog(
                   context: context,
@@ -1088,6 +1095,19 @@ class _EmotionDiaryState extends State<EmotionDiary>
                   ),
                   SizedBox(width: 8),
                   Text('설정'),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: '후원',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.favorite_border,
+                    color: Colors.grey.shade600,
+                  ),
+                  SizedBox(width: 8),
+                  Text('개발자 후원'),
                 ],
               ),
             ),

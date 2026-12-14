@@ -4,6 +4,7 @@
 // 각 화면을 여러 화면 크기(세로/가로)와 키보드 높이로 그려 보고 예외가 없는지 확인합니다.
 import 'package:emotune_diary/api_key_store.dart';
 import 'package:emotune_diary/diary_dialogs.dart';
+import 'package:emotune_diary/donation/donation_page.dart';
 import 'package:emotune_diary/graph_dialog.dart';
 import 'package:emotune_diary/home_layout.dart';
 import 'package:emotune_diary/main.dart' show DiaryWritePage;
@@ -212,6 +213,13 @@ void main() {
         await tester.tap(find.text('오늘 날짜로 돌아가기'));
         await tester.pumpAndSettle();
         expect(find.text('오늘 날짜로 돌아가기'), findsNothing);
+      });
+
+      testWidgets('개발자 후원 화면', (tester) async {
+        applyScreen(tester, s);
+        await tester.pumpWidget(const MaterialApp(home: DonationPage()));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       });
 
       testWidgets('설정 화면', (tester) async {
