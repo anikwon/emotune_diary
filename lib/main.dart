@@ -865,11 +865,15 @@ class _EmotionDiaryState extends State<EmotionDiary>
         backgroundColor: Colors.grey.shade500,
         foregroundColor: Colors.white,
         centerTitle: true,
-        title: Text(
-          'EmoTune Diary',
-          style: TextStyle(
-            fontSize: 24,
-            fontStyle: FontStyle.italic,
+        // 앱 이름을 누르면 달력과 일기 카드가 오늘로 이동
+        title: GestureDetector(
+          onTap: _jumpToToday,
+          child: Text(
+            'EmoTune Diary',
+            style: TextStyle(
+              fontSize: 24,
+              fontStyle: FontStyle.italic,
+            ),
           ),
         ),
         leading: PopupMenuButton<String>(
@@ -1328,6 +1332,27 @@ class _EmotionDiaryState extends State<EmotionDiary>
         ),
       ),
     );
+  }
+
+  /// 달력에서 오늘을 선택하고 일기 카드 목록을 오늘로 이동.
+  /// 오늘 일기가 없으면 가장 최근 일기(목록 맨 끝)로 이동합니다.
+  void _jumpToToday() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    setState(() {
+      _selectedDay = today;
+      _focusedDay = today;
+    });
+    final hasToday = _sortedDates.any((d) => isSameDay(d, today));
+    if (hasToday) {
+      _scrollToSelectedDay(today);
+    } else if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: Duration(milliseconds: 300),
+        curve: Curves.easeInOut,
+      );
+    }
   }
 
   void _scrollToSelectedDay(DateTime selectedDay) {
