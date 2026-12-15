@@ -174,7 +174,7 @@ void main() {
   });
 
   group('ScoreRecord.fromRow (모두 5단계 1~5로 변환)', () {
-    test('에너지 미기록(PC 일기에서 만든 일기)은 에너지를 비워 둔다', () {
+    test('에너지 미기록 일기는 에너지를 비워 둔다', () {
       final r = ScoreRecord.fromRow({
         'date': '2026-12-10 00:00:00.000Z',
         'emotion': '미기록',

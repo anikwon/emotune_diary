@@ -26,8 +26,6 @@ import 'package:emotune_diary/energy_icon.dart';
 import 'package:emotune_diary/diary_dialogs.dart';
 import 'package:emotune_diary/home_layout.dart';
 import 'package:emotune_diary/download_saver.dart';
-import 'package:emotune_diary/dropbox_sync.dart';
-import 'package:emotune_diary/scrivener_rtf.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -85,8 +83,7 @@ class EmotionDiary extends StatefulWidget {
   _EmotionDiaryState createState() => _EmotionDiaryState();
 }
 
-class _EmotionDiaryState extends State<EmotionDiary>
-    with WidgetsBindingObserver {
+class _EmotionDiaryState extends State<EmotionDiary> {
   late Database _database;
   DateTime _focusedDay = DateTime.now();
   DateTime _selectedDay = DateTime.now();
@@ -110,29 +107,11 @@ class _EmotionDiaryState extends State<EmotionDiary>
   Future<bool> _aiAvailable() async =>
       EmotuneServer.isConfigured || await _keyStore.hasKey();
 
-  // PC(Scrivener)에서 쓴 일기를 Dropbox에서 가져오기
-  final DropboxSync _dropbox = DropboxSync();
-  /// 마지막으로 읽은 PC 일기 (날짜 → 본문). 새 일기 작성 화면을 미리 채울 때 사용
-  Map<DateTime, String> _pcDiary = {};
-  bool _pcSyncing = false;
-  DateTime? _pcLastSync;
-
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _initializeDatabase();
     _scrollController = ScrollController();
-  }
-
-  /// 앱으로 돌아올 때마다 PC 일기를 다시 확인 (너무 잦은 요청은 1분 간격으로 제한)
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
-    final last = _pcLastSync;
-    if (last == null || DateTime.now().difference(last) > Duration(minutes: 1)) {
-      _syncPcDiary(silent: true);
-    }
   }
 
   Future<void> _clearSharePlusCache() async {
@@ -152,13 +131,11 @@ class _EmotionDiaryState extends State<EmotionDiary>
         // - emotion: 5단계 에너지 이름 (직접 기록·AI 기록 모두 채움. 달력 아이콘과 변동 경고에 사용)
         // - energy, mood: AI가 준 1~10 정수 (직접 기록이면 NULL)
         // - source: 'manual'(직접 기록) 또는 'ai'(AI 자동 기록)
-        // - pc_import_skip: PC 일기에서 만든 일기를 사용자가 지운 날짜 (다시 만들지 않도록)
         onCreate: (db, version) async {
           await db.execute(
             "CREATE TABLE diaries(id INTEGER PRIMARY KEY, date TEXT, content TEXT, emotion TEXT, "
             "energy INTEGER, mood INTEGER, source TEXT NOT NULL DEFAULT '${EntrySource.manual}')",
           );
-          await db.execute(_createPcImportSkipTable);
         },
         // v2: 기분(좋음/나쁨) → 에너지 수준(높음/낮음) 이름 변경.
         // 예전 백업을 복원해도 다시 열 때 이 변환이 실행됩니다.
@@ -181,15 +158,14 @@ class _EmotionDiaryState extends State<EmotionDiary>
               "ALTER TABLE diaries ADD COLUMN source TEXT NOT NULL DEFAULT '${EntrySource.manual}'",
             );
           }
-          // v4: PC 일기 가져오기에서 사용자가 지운 날짜 목록
-          if (oldVersion < 4) {
-            await db.execute(_createPcImportSkipTable);
+          // v5: PC 일기(Dropbox) 연동 제거. v4에서 만든 보조 테이블을 지움
+          if (oldVersion < 5) {
+            await db.execute('DROP TABLE IF EXISTS pc_import_skip');
           }
         },
-        version: 4,
+        version: 5,
       );
       await _loadDiaryEntries();
-      _syncPcDiary(silent: true);
     } catch (e) {
       debugPrint('Database initialization error: $e');
       if (mounted) {
@@ -202,13 +178,6 @@ class _EmotionDiaryState extends State<EmotionDiary>
       }
     }
   }
-
-  static const String _createPcImportSkipTable =
-      'CREATE TABLE IF NOT EXISTS pc_import_skip(date TEXT PRIMARY KEY)';
-
-  /// 날짜 키 (yyyy-mm-dd). pc_import_skip 테이블에 사용
-  static String _dayKey(DateTime d) =>
-      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   Future<void> _loadDiaryEntries() async {
     final maps = await _database.query('diaries');
@@ -238,251 +207,6 @@ class _EmotionDiaryState extends State<EmotionDiary>
 
     _checkMoodChanges();
   }
-
-  /// PC(Scrivener)에서 쓴 일기를 Dropbox에서 읽어 일기장에 넣습니다.
-  ///
-  /// - 앱에 기록이 없는 날짜: 에너지 '미기록'으로 새 일기를 만듭니다.
-  ///   사용자가 카드를 눌러 에너지를 고르면 됩니다. (오늘 이후 날짜와,
-  ///   사용자가 지운 날짜(pc_import_skip)는 만들지 않음)
-  /// - 앱에 기록은 있고 본문이 비어 있는 날짜(폰에서 에너지만 기록): 본문을 채웁니다.
-  /// - 앱에 이미 본문이 있는 일기는 건드리지 않습니다 (앱에서 쓴 글 보호).
-  /// - 채운 본문은 자동으로 AI에 보내지 않습니다. 기분 점수가 필요하면
-  ///   "기존 일기 기분 분석 > 빈 것만"을 실행합니다.
-  ///
-  /// [silent]면(앱 시작·복귀 때 자동 실행) 연결 안 됨·오류를 알리지 않고, 가져온 것이 있을 때만 알립니다.
-  Future<void> _syncPcDiary({bool silent = false}) async {
-    if (_pcSyncing) return;
-    if (!await _dropbox.isConnected()) {
-      if (!silent && mounted) {
-        ScaffoldMessenger.of(this.context).showSnackBar(
-          SnackBar(
-            content: Text('메뉴 > 설정에서 Dropbox를 먼저 연결해 주세요.'),
-            backgroundColor: Colors.grey.shade600,
-          ),
-        );
-      }
-      return;
-    }
-
-    _pcSyncing = true;
-    String? error;
-    var filled = 0;
-    var created = 0;
-    try {
-      final entries = await _dropbox.fetchDiaryEntries();
-      _pcDiary = entries;
-      _pcLastSync = DateTime.now();
-
-      final emptyRows = await _database.query(
-        'diaries',
-        columns: ['id', 'date'],
-        where: "content IS NULL OR TRIM(content) = ''",
-      );
-      for (final row in emptyRows) {
-        final text = _pcDiaryFor(DateTime.parse(row['date'] as String));
-        if (text == null) continue;
-        // 사이에 사용자가 본문을 쓴 경우를 막기 위해 비어 있을 때만 갱신
-        filled += await _database.update(
-          'diaries',
-          {'content': text},
-          where: "id = ? AND (content IS NULL OR TRIM(content) = '')",
-          whereArgs: [row['id']],
-        );
-      }
-
-      // 앱에 기록이 없는 날짜는 에너지 미기록으로 새로 만듦
-      final existingDays = (await _database.query('diaries', columns: ['date']))
-          .map((r) => _dayKey(DateTime.parse(r['date'] as String)))
-          .toSet();
-      final skippedDays = (await _database.query('pc_import_skip'))
-          .map((r) => r['date'] as String)
-          .toSet();
-      final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-      final batch = _database.batch();
-      for (final entry in entries.entries) {
-        final day = entry.key;
-        final key = _dayKey(day);
-        if (day.isAfter(today) ||
-            existingDays.contains(key) ||
-            skippedDays.contains(key)) {
-          continue;
-        }
-        batch.insert('diaries', {
-          // 달력에서 고른 날짜와 같은 형식(UTC 자정)으로 저장
-          'date': DateTime.utc(day.year, day.month, day.day).toString(),
-          'content': entry.value,
-          'emotion': MoodAnalyzer.unrecorded,
-          'source': EntrySource.manual,
-        });
-        created++;
-      }
-      if (created > 0) await batch.commit(noResult: true);
-
-      if (filled > 0 || created > 0) await _loadDiaryEntries();
-    } on DropboxSyncException catch (e) {
-      error = e.message;
-    } catch (e) {
-      debugPrint('PC diary sync error: $e');
-      error = 'PC 일기를 가져오지 못했습니다.';
-    } finally {
-      _pcSyncing = false;
-    }
-
-    if (!mounted) return;
-    if (error != null) {
-      debugPrint('PC diary sync: $error');
-      if (silent) return;
-    } else if (filled == 0 && created == 0 && silent) {
-      return;
-    }
-    final done = [
-      if (created > 0) '$created편을 새 일기로 추가 (에너지 미기록)',
-      if (filled > 0) '$filled편의 본문을 채움',
-    ];
-    ScaffoldMessenger.of(this.context).showSnackBar(
-      SnackBar(
-        content: Text(error ??
-            (done.isNotEmpty
-                ? 'PC 일기: ${done.join(', ')}'
-                : '새로 가져올 PC 일기가 없습니다.')),
-        backgroundColor:
-            error == null ? Colors.grey.shade600 : Colors.orange.shade700,
-      ),
-    );
-  }
-
-  /// 앱에서 쓴 일기 중 PC 일기 파일(Scrivener)에 없는 날짜를 골라, 확인 후
-  /// 파일의 날짜 순서에 맞는 자리에 끼워 넣습니다.
-  ///
-  /// PC 파일에 이미 있는 날짜는 내용이 달라도 건드리지 않습니다.
-  Future<void> _sendToPcDiary() async {
-    if (_pcSyncing) return;
-    final messenger = ScaffoldMessenger.of(this.context);
-    void notify(String text, {bool error = false}) {
-      messenger.showSnackBar(SnackBar(
-        content: Text(text),
-        backgroundColor:
-            error ? Colors.orange.shade700 : Colors.grey.shade600,
-      ));
-    }
-
-    if (!await _dropbox.isConnected()) {
-      notify('메뉴 > 설정에서 Dropbox를 먼저 연결해 주세요.');
-      return;
-    }
-
-    _pcSyncing = true;
-    try {
-      final ScrivenerDiaryFile file;
-      try {
-        file = await _dropbox.fetchDiaryFile();
-      } on DropboxSyncException catch (e) {
-        notify(e.message, error: true);
-        return;
-      }
-      _pcDiary = file.entries;
-      _pcLastSync = DateTime.now();
-
-      // 앱 일기 (같은 날짜에 여러 편이면 빈 줄로 이어 붙임)
-      final rows = await _database.query('diaries', orderBy: 'id ASC');
-      final appEntries = <DateTime, String>{};
-      for (final row in rows) {
-        final d = DateTime.parse(row['date'] as String);
-        final day = DateTime(d.year, d.month, d.day);
-        final text = (row['content'] as String? ?? '').trim();
-        if (text.isEmpty) continue;
-        final prev = appEntries[day];
-        appEntries[day] = prev == null ? text : '$prev\n\n$text';
-      }
-      final toSend = ScrivenerRtf.pickEntriesToSend(
-          appEntries, file.entries.keys.toSet(), DateTime.now());
-      if (toSend.isEmpty) {
-        notify('PC 일기 파일에 보낼 새 일기가 없습니다.');
-        return;
-      }
-
-      if (!mounted) return;
-      final confirmed = await _confirmSendToPc(toSend);
-      if (confirmed != true) return;
-
-      try {
-        _pcDiary = await _dropbox.appendEntries(file, toSend);
-      } on DropboxSyncException catch (e) {
-        notify(e.message, error: true);
-        return;
-      }
-      notify('${toSend.length}편을 PC 일기 파일에 넣었습니다.');
-    } catch (e) {
-      debugPrint('Send to PC diary error: $e');
-      notify('PC 일기 파일에 보내지 못했습니다.', error: true);
-    } finally {
-      _pcSyncing = false;
-    }
-  }
-
-  Future<bool?> _confirmSendToPc(Map<DateTime, String> toSend) {
-    final days = toSend.keys.toList()..sort();
-    return showDialog<bool>(
-      context: this.context,
-      builder: (context) => AlertDialog(
-        title: Text('PC 일기로 보내기', style: TextStyle(fontSize: 18)),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'PC 일기 파일에 없는 ${days.length}편을 날짜 순서에 맞춰 넣습니다.',
-                style: TextStyle(fontSize: 14),
-              ),
-              SizedBox(height: 8),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final day in days)
-                      Padding(
-                        padding: EdgeInsets.symmetric(vertical: 4),
-                        child: Text(
-                          '${ScrivenerRtf.dateHeader(day)}\n'
-                          '${toSend[day]!.split('\n').first}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              SizedBox(height: 8),
-              Text(
-                'PC에서 Scrivener를 닫은 상태에서 보내 주세요. 열려 있으면 PC에서 '
-                '저장할 때 넣은 일기가 덮어써질 수 있습니다. 이전 파일은 Dropbox '
-                '버전 기록에서 되돌릴 수 있습니다.',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text('취소'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text('보내기'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 해당 날짜의 PC 일기 본문 (없으면 null)
-  String? _pcDiaryFor(DateTime day) =>
-      _pcDiary[DateTime(day.year, day.month, day.day)];
 
   Future<void> _playClickSound() async {
     await _audioPlayer.play(AssetSource('sounds/click.mp3'));
@@ -774,16 +498,6 @@ class _EmotionDiaryState extends State<EmotionDiary>
   }
 
   Future<void> _deleteDiary(int id) async {
-    // PC 일기가 있는 날짜를 지우면, 다음 가져오기 때 다시 만들지 않도록 기억
-    final rows = await _database.query('diaries',
-        columns: ['date'], where: 'id = ?', whereArgs: [id]);
-    if (rows.isNotEmpty) {
-      final day = DateTime.parse(rows.first['date'] as String);
-      if (_pcDiaryFor(day) != null) {
-        await _database.insert('pc_import_skip', {'date': _dayKey(day)},
-            conflictAlgorithm: ConflictAlgorithm.ignore);
-      }
-    }
     await _database.delete(
       'diaries',
       where: 'id = ?',
@@ -813,7 +527,6 @@ class _EmotionDiaryState extends State<EmotionDiary>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _clearSharePlusCache();
     _scrollController.dispose();
     _audioPlayer.dispose();
@@ -936,12 +649,6 @@ class _EmotionDiaryState extends State<EmotionDiary>
               case '기분 분석':
                 _backfillMood();
                 break;
-              case 'PC 일기':
-                _syncPcDiary();
-                break;
-              case 'PC로 보내기':
-                _sendToPcDiary();
-                break;
               case '설정':
                 Navigator.push(
                   context,
@@ -988,7 +695,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
                       ),
                       SizedBox(height: 8),
                       Text(
-                        '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 일기와 기록은 이 기기에만 저장됩니다.\n* 기분·에너지 분석을 위해 일기 본문이 EmoTune 분석 서버를 거쳐 Anthropic API로 전송됩니다. 서버는 본문을 저장하지 않고, 익명 사용 통계만 남깁니다.\n* Dropbox를 연결한 경우 PC의 Scrivener 일기 파일을 읽고, "PC 일기로 보내기"를 확인했을 때만 그 파일에 일기를 넣습니다.',
+                        '매일의 감정을 기록하고 돌아보며\n자신의 마음을 이해하는 시간을 가져보세요.\n\n* 일기와 기록은 이 기기에만 저장됩니다.\n* 기분·에너지 분석을 위해 일기 본문이 EmoTune 분석 서버를 거쳐 Anthropic API로 전송됩니다. 서버는 본문을 저장하지 않고, 익명 사용 통계만 남깁니다.',
                         style: TextStyle(fontSize: 14),
                       ),
                       SizedBox(height: 12),
@@ -1037,32 +744,6 @@ class _EmotionDiaryState extends State<EmotionDiary>
                   ),
                   SizedBox(width: 8),
                   Text('기존 일기 기분 분석'),
-                ],
-              ),
-            ),
-            PopupMenuItem<String>(
-              value: 'PC 일기',
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.cloud_download,
-                    color: Colors.grey.shade600,
-                  ),
-                  SizedBox(width: 8),
-                  Text('PC 일기 가져오기'),
-                ],
-              ),
-            ),
-            PopupMenuItem<String>(
-              value: 'PC로 보내기',
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.cloud_upload,
-                    color: Colors.grey.shade600,
-                  ),
-                  SizedBox(width: 8),
-                  Text('PC 일기로 보내기'),
                 ],
               ),
             ),
@@ -1467,9 +1148,6 @@ class _EmotionDiaryState extends State<EmotionDiary>
     );
     if (pick == null || !mounted) return;
 
-    // PC에서 이미 쓴 일기가 있으면 작성 화면에 미리 채움 (폰에서는 에너지만 고르면 됨)
-    _contentController.text = _pcDiaryFor(_selectedDay) ?? '';
-
     if (pick.useAi) {
       await _openAiWritePage();
       return;
@@ -1558,7 +1236,7 @@ class _EmotionDiaryState extends State<EmotionDiary>
                 '에너지를 직접 바꾸면 직접 기록으로 바뀌고, 기분 점수만 갱신합니다.'
             : (MoodAnalyzer.isRecorded(originalEmotion)
                 ? null
-                : 'PC 일기에서 가져온 일기입니다. 그날의 에너지를 골라 주세요.'),
+                : '에너지가 아직 기록되지 않은 일기입니다. 그날의 에너지를 골라 주세요.'),
       ),
     );
     if (newEmotion == null) return; // 취소

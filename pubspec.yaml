@@ -50,8 +50,6 @@ dependencies:
   file_picker: ^13.6.3
   http: ^1.7.0
   flutter_secure_storage: ^10.0.0
-  url_launcher: ^6.3.2
-  crypto: ^3.0.8
   #archive: 3.1.2
 
 dev_dependencies:

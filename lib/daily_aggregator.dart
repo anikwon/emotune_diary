@@ -129,7 +129,7 @@ class ScoreRecord {
   ///
   /// - 에너지: energy 컬럼(AI 자동 기록, 1~10점)이 있으면 5단계로 변환,
   ///           없으면(직접 기록) 사용자가 고른 5단계 이름(emotion)을 그대로 사용.
-  ///           에너지 미기록(PC 일기에서 자동으로 만든 일기)이면 null
+  ///           에너지 미기록이면 null
   /// - 기분:   mood 컬럼(AI 점수 1~10)을 5단계로 변환. 없으면 null
   factory ScoreRecord.fromRow(Map<String, Object?> row) {
     final energy = row['energy'];
