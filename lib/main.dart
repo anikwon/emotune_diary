@@ -994,6 +994,8 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                 child: Text('삭제',
                     style: TextStyle(fontSize: 20, color: Colors.white)),
               ),
+              // 확인 창에서 '삭제'를 고른 경우에만 지움 (취소하면 카드가 제자리로 돌아옴)
+              confirmDismiss: (direction) => _confirmDeleteDiary(date),
               onDismissed: (direction) {
                 _deleteDiary(diaries[0]['id']);
               },
@@ -1252,31 +1254,32 @@ class _EmotionDiaryState extends State<EmotionDiary> {
   }
 
   // 스와이프로 일기 삭제 기능 추가 후 필요 없어진 코드
-  // void _showDeleteConfirmationDialog(BuildContext context, int id) {
-  //   showDialog(
-  //     context: context,
-  //     builder: (context) {
-  //       return AlertDialog(
-  //         title: Text('삭제하시겠습니까?'),
-  //         actions: [
-  //           TextButton(
-  //             onPressed: () {
-  //               Navigator.of(context).pop();
-  //             },
-  //             child: Text('아니오'),
-  //           ),
-  //           TextButton(
-  //             onPressed: () {
-  //               _deleteDiary(id);
-  //               Navigator.of(context).pop();
-  //             },
-  //             child: Text('예'),
-  //           ),
-  //         ],
-  //       );
-  //     },
-  //   );
-  // }
+  /// 일기 삭제 확인. 삭제는 되돌릴 수 없으므로 밀어서 지울 때 한 번 더 묻습니다.
+  /// 삭제를 고르면 true, 취소하거나 창 밖을 누르면 false
+  Future<bool> _confirmDeleteDiary(DateTime date) async {
+    final confirmed = await showDialog<bool>(
+      context: this.context,
+      builder: (context) => AlertDialog(
+        title: Text('일기를 삭제할까요?'),
+        content: Text(
+          '${date.year}년 ${date.month}월 ${date.day}일 일기를 삭제합니다.\n'
+          '삭제한 일기는 되돌릴 수 없습니다.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red.shade700),
+            child: Text('삭제'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
 
   /// 일기 내보내기: 시작·끝 날짜를 고르면 그 구간(양 끝 포함)의 일기만 텍스트 파일로 저장
   Future<void> _exportDiaries() async {
