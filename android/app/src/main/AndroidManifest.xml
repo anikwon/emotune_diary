@@ -1,10 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+    <!-- AI 분석·의견 보내기 서버 통신 -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- 다운로드 폴더에 백업·내보내기 저장: Android 9 이하에서만 필요 (10 이상은 MediaStore라 권한 없음) -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <!-- 복원할 파일 고르기는 시스템 파일 선택 창을 써서 읽기 권한이 필요 없음.
+         효과음은 앱 안에 든 파일이라 오디오(READ_MEDIA_AUDIO) 권한도 필요 없음. -->
     <application
         android:label="EmoTune"
         android:name="${applicationName}"
