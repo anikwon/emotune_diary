@@ -16,6 +16,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:emotune_diary/mood_analyzer.dart';
 import 'package:emotune_diary/ai_mood_service.dart';
 import 'package:emotune_diary/api_key_store.dart';
@@ -1369,8 +1370,8 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     if (range != null) {
       // 끝 날짜 하루 전체를 포함하도록 다음 날 0시 미만으로 비교
       final endExclusive = range.end.add(Duration(days: 1));
-      final allDiaries = (await _database.query('diaries', orderBy: 'date ASC'))
-          .where((d) {
+      final allDiaries =
+          (await _database.query('diaries', orderBy: 'date ASC')).where((d) {
         final date = DateTime.parse(d['date'] as String);
         return !date.isBefore(range.start) && date.isBefore(endExclusive);
       }).toList();
@@ -1466,67 +1467,70 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     }
   }
 
-  void _showLinksDialog(BuildContext context) => showDialog(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text('유용한 링크'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              InkWell(
-                onTap: () => Share.share('자살예방상담전화: 109'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8.0),
-                  child: Row(
-                    children: [
-                      Icon(Icons.phone, color: Colors.black),
-                      SizedBox(width: 8),
-                      Text('자살예방 상담전화: 109',
-                          style: TextStyle(color: Colors.black)),
-                    ],
-                  ),
+  /// 전화 앱(번호가 입력된 상태) 또는 브라우저를 엽니다.
+  /// 전화는 사용자가 통화 버튼을 눌러야 걸립니다 (자동 발신은 별도 권한이 필요해 쓰지 않음).
+  /// 열 수 있는 앱이 없으면(태블릿 등) 번호·주소를 안내합니다.
+  Future<void> _openLink(Uri uri, String fallbackText) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      debugPrint('Open link error: $e');
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(content: Text('열 수 있는 앱이 없습니다. $fallbackText')),
+      );
+    }
+  }
+
+  void _showLinksDialog(BuildContext context) {
+    Widget item(IconData icon, String label, Uri uri, String fallbackText) =>
+        InkWell(
+          onTap: () => _openLink(uri, fallbackText),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8.0),
+            child: Row(
+              children: [
+                Icon(icon, color: Colors.black),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(label, style: TextStyle(color: Colors.black)),
                 ),
-              ),
-              InkWell(
-                onTap: () => Share.share('국립정신건강센터: 1577-0199'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8.0),
-                  child: Row(
-                    children: [
-                      Icon(Icons.link, color: Colors.black),
-                      SizedBox(width: 8),
-                      Text('국립정신건강센터: 1577-0199',
-                          style: TextStyle(color: Colors.black)),
-                    ],
-                  ),
-                ),
-              ),
-              InkWell(
-                onTap: () =>
-                    Share.share('개발자 블로그: https://brunch.co.kr/@pauljack'),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8.0),
-                  child: Row(
-                    children: [
-                      Icon(Icons.person, color: Colors.black),
-                      SizedBox(width: 8),
-                      Text('개발자 블로그:\nhttps://brunch.co.kr/@pauljack',
-                          style: TextStyle(color: Colors.black)),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('닫기'),
+        );
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('유용한 링크'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            item(Icons.phone, '자살예방 상담전화: 109', Uri(scheme: 'tel', path: '109'),
+                '전화번호: 109'),
+            item(Icons.phone, '국립정신건강센터: 1577-0199',
+                Uri(scheme: 'tel', path: '1577-0199'), '전화번호: 1577-0199'),
+            item(
+              Icons.person,
+              '개발자 블로그:\nhttps://brunch.co.kr/@pauljack',
+              Uri.parse('https://brunch.co.kr/@pauljack'),
+              '주소: https://brunch.co.kr/@pauljack',
             ),
           ],
         ),
-      );
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('닫기'),
+          ),
+        ],
+      ),
+    );
+  }
 
   void _checkMoodChanges() {
     final records = _diaryEntries.values
