@@ -69,9 +69,14 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
               minLines: 3,
               maxLength: _maxChars,
               enabled: !_sending,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                border: const OutlineInputBorder(),
                 hintText: '예: 그래프에서 한 달씩 보고 싶어요',
+                // 실제 입력한 글과 헷갈리지 않도록 예시 문구는 흐리게
+                hintStyle: TextStyle(
+                  color: Colors.grey.shade400,
+                  fontStyle: FontStyle.italic,
+                ),
               ),
             ),
             if (_error != null)
