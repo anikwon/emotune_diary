@@ -1,7 +1,7 @@
 // 네트워크·저장소와 무관한 순수 함수 모음 (lib/rules.test.ts 에서 단위 테스트)
 
 /** 일기 본문 최대 길이(글자). 이보다 길면 비용 폭주를 막기 위해 거절 */
-export const MAX_DIARY_CHARS = 20_000;
+export const MAX_DIARY_CHARS = 5_000;
 
 /** 피드백 최대 길이(글자) */
 export const MAX_FEEDBACK_CHARS = 2_000;
