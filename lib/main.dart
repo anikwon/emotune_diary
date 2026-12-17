@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:path_provider/path_provider.dart';
 import 'package:emotune_diary/graph_dialog.dart';
 import 'package:emotune_diary/donation/donation_page.dart';
+import 'package:emotune_diary/donation/donation_store.dart';
 import 'package:emotune_diary/emotune_server.dart';
 import 'package:emotune_diary/feedback_dialog.dart';
 import 'package:emotune_diary/splash_screen.dart';
@@ -40,6 +41,8 @@ void main() {
     overlays: [SystemUiOverlay.top],
   );
   runApp(MyApp());
+  // 후원 결제 결과 듣기 시작 + 확정 안 된 예전 구매 마저 확정 (실패해도 앱은 그대로)
+  DonationStore.instance.start(donationTiers.map((t) => t.productId).toSet());
 }
 
 class MyApp extends StatelessWidget {
@@ -1618,13 +1621,43 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     }
   }
 
+  /// 복원 직전의 일기 DB를 새 백업 파일로 저장하고, 저장된 위치(이름)를 돌려줍니다.
+  /// - Android: 다운로드 폴더 (일반 백업과 같은 곳이라 복원할 때 바로 고를 수 있음)
+  /// - 그 외: 앱 전용 문서 폴더
+  /// 실패하면 예외를 던져 복원을 멈추게 합니다.
+  Future<String> _saveSafetyCopy(String dbPath) async {
+    final bytes = await File(dbPath).readAsBytes();
+    final fileName =
+        'emotune_diary_backup_${_getFormattedDateTime()}_before_restore.db';
+    if (DownloadSaver.isSupported) {
+      try {
+        return await DownloadSaver.save(
+          fileName: fileName,
+          bytes: bytes,
+          mimeType: 'application/octet-stream',
+        );
+      } on DownloadSaveException catch (e) {
+        throw Exception('복원 전 일기를 저장하지 못해 복원을 멈췄습니다. (${e.message})');
+      }
+    }
+    final docsDir = await getApplicationDocumentsDirectory();
+    final file = File(join(docsDir.path, fileName));
+    await file.writeAsBytes(bytes, flush: true);
+    return fileName;
+  }
+
   // Update restore method
   Future<void> _restoreDatabase() async {
     bool? confirm = await showDialog<bool>(
       context: this.context,
       builder: (context) => AlertDialog(
         title: Text('복원'),
-        content: Text('경고:\n백업 데이터가 현재 데이터를 덮어씁니다.\n\n계속하시겠습니까?'),
+        content: Text(DownloadSaver.isSupported
+            ? '고른 백업 파일의 일기로 바꿉니다.\n\n'
+                '바꾸기 전에 지금 일기를 다운로드 폴더에 새 백업 파일로 먼저 저장해 두니, '
+                '필요하면 그 파일로 다시 복원할 수 있습니다.\n\n계속하시겠습니까?'
+            : '고른 백업 파일의 일기로 바꿉니다.\n\n'
+                '바꾸기 전에 지금 일기를 새 백업 파일로 먼저 저장해 둡니다.\n\n계속하시겠습니까?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -1666,21 +1699,30 @@ class _EmotionDiaryState extends State<EmotionDiary> {
           throw Exception('일기 백업 파일이 아닙니다');
         }
 
-        await _database.close();
         final dbPath = join(await getDatabasesPath(), 'diary.db');
 
+        // 덮어쓰기 전에 지금 일기를 새 백업 파일로 남겨 둠.
+        // 이름이 일반 백업과 같은 형식이라 나중에 이 파일로 다시 복원할 수 있음.
+        // 저장에 실패하면 지금 일기를 잃지 않도록 복원을 멈춤.
+        final safetyName = await _saveSafetyCopy(dbPath);
+
+        await _database.close();
         // File.copy는 기존 파일을 덮어씀
         await File(backupPath).copy(dbPath);
         await _initializeDatabase();
 
+        if (!mounted) return;
         ScaffoldMessenger.of(this.context).showSnackBar(
           SnackBar(
-            content: Text('데이터베이스가 복원되었습니다'),
+            content: Text('데이터베이스가 복원되었습니다\n'
+                '복원 전 일기는 새 백업 파일로 저장해 두었습니다: $safetyName'),
             backgroundColor: Colors.grey.shade600,
+            duration: Duration(seconds: 6),
           ),
         );
       } catch (e) {
         debugPrint('Restore error: $e');
+        if (!mounted) return;
         ScaffoldMessenger.of(this.context).showSnackBar(
           SnackBar(
             content: Text('복원 중 오류가 발생했습니다: ${e.toString()}'),
