@@ -5,6 +5,8 @@ import {
   intEnv,
   isValidInstallId,
   kstDay,
+  kstDaysBetween,
+  parseCreditStart,
   parseScores,
   recentKstDays,
 } from "./rules.ts";
@@ -44,4 +46,24 @@ test("parseScores: 1~10 정수만 통과", () => {
   assert.equal(parseScores('{"energy":3.5,"mood":5}'), null);
   assert.equal(parseScores("not json"), null);
   assert.equal(parseScores('{"energy":3}'), null);
+});
+
+test("kstDaysBetween: 양 끝 포함, 달이 바뀌어도 이어짐", () => {
+  assert.deepEqual(kstDaysBetween("2026-11-30", "2026-12-02"), ["2026-11-30", "2026-12-01", "2026-12-02"]);
+  assert.deepEqual(kstDaysBetween("2026-12-02", "2026-12-02"), ["2026-12-02"]);
+  assert.deepEqual(kstDaysBetween("2026-12-03", "2026-12-02"), []);
+});
+
+test("parseCreditStart: 잔액·날짜가 올바를 때만 출발점을 만듦", () => {
+  const today = "2026-12-17";
+  assert.deepEqual(parseCreditStart(" 18.5 ", "2026-12-10", today), { startUsd: 18.5, since: "2026-12-10" });
+  assert.deepEqual(parseCreditStart("0", today, today), { startUsd: 0, since: today });
+  assert.equal(parseCreditStart(undefined, "2026-12-10", today), null);
+  assert.equal(parseCreditStart("", "2026-12-10", today), null);
+  assert.equal(parseCreditStart("abc", "2026-12-10", today), null);
+  assert.equal(parseCreditStart("-1", "2026-12-10", today), null);
+  assert.equal(parseCreditStart("10", undefined, today), null);
+  assert.equal(parseCreditStart("10", "2026/12/10", today), null);
+  assert.equal(parseCreditStart("10", "2026-12-18", today), null); // 미래
+  assert.equal(parseCreditStart("10", "2025-01-01", today), null); // 보관 기간(400일)보다 오래됨
 });

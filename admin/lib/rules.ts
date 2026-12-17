@@ -34,6 +34,41 @@ export function recentKstDays(end: Date, count: number): string[] {
   return days;
 }
 
+/** [start]부터 [end]까지(둘 다 포함) 한국 날짜 목록. YYYY-MM-DD 형식 */
+export function kstDaysBetween(start: string, end: string): string[] {
+  const days: string[] = [];
+  const cursor = new Date(`${start}T00:00:00Z`);
+  const last = new Date(`${end}T00:00:00Z`);
+  while (cursor <= last) {
+    days.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return days;
+}
+
+/** 날짜별 통계 보관 기간과 같음 (lib/store.ts 의 DAY_TTL) */
+export const MAX_CREDIT_DAYS = 400;
+
+export type CreditStart = { startUsd: number; since: string };
+
+/**
+ * 추정 잔액의 출발점: 콘솔에서 본 잔액(CREDIT_BALANCE_USD)과 그 날짜(CREDIT_BALANCE_AT, 한국 날짜).
+ * 값이 없거나 형식이 틀리거나, 날짜가 미래이거나 너무 오래되었으면 null
+ */
+export function parseCreditStart(
+  balance: string | undefined,
+  at: string | undefined,
+  today: string,
+): CreditStart | null {
+  const startUsd = Number(balance?.trim());
+  const since = at?.trim() ?? "";
+  if (!balance?.trim() || !Number.isFinite(startUsd) || startUsd < 0) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(`${since}T00:00:00Z`))) return null;
+  if (since > today) return null;
+  if (kstDaysBetween(since, today).length > MAX_CREDIT_DAYS) return null;
+  return { startUsd, since };
+}
+
 /** 토큰 수 → 추정 비용(달러) */
 export function estimateCostUsd(inputTokens: number, outputTokens: number): number {
   return (

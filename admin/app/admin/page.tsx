@@ -25,6 +25,9 @@ type Summary = {
     monthlyBudgetUsd: number | null;
   };
   usage: { daily: Day[]; monthEstUsd: number };
+  credit:
+    | { available: false }
+    | { available: true; startUsd: number; since: string; spentUsd: number; remainingUsd: number };
   anthropic:
     | { available: false; reason: string }
     | { available: true; monthUsd: number; daily: { date: string; usd: number }[]; refreshedAt: string | null };
@@ -199,12 +202,13 @@ function Dashboard({ s }: { s: Summary }) {
 
       <section className="card">
         <h2>Anthropic 키 잔액</h2>
+        <CreditBalance credit={s.credit} />
         <p className="note">
-          남은 선불 크레딧은 Anthropic API로 읽을 수 없어 여기에 표시하지 않습니다.{" "}
+          정확한 잔액은 Anthropic API로 읽을 수 없어{" "}
           <a href="https://platform.claude.com/settings/billing" target="_blank" rel="noreferrer">
             콘솔 결제 화면
           </a>
-          에서 잔액을 확인하고, 잔액 알림이나 자동 충전을 켜 두면 서비스가 멈추는 일을 막을 수 있습니다.
+          에서만 볼 수 있습니다. 잔액 알림이나 자동 충전을 켜 두면 서비스가 멈추는 일을 막을 수 있습니다.
           {s.anthropic.available ? (
             <>
               {" "}
@@ -275,6 +279,32 @@ function Dashboard({ s }: { s: Summary }) {
         )}
       </section>
     </>
+  );
+}
+
+/** 콘솔에서 본 잔액에서 그 뒤 이 서버가 쓴 추정 비용을 뺀 값 */
+function CreditBalance({ credit }: { credit: Summary["credit"] }) {
+  if (!credit.available) {
+    return (
+      <p className="note">
+        추정 잔액을 보려면 콘솔에서 본 잔액을 Vercel 환경 변수 <code>CREDIT_BALANCE_USD</code>(예: 18.42)에, 그 날짜를{" "}
+        <code>CREDIT_BALANCE_AT</code>(예: 2026-12-17)에 넣고 다시 배포하세요. 충전할 때마다 두 값을 새로 넣어 주세요.
+      </p>
+    );
+  }
+  const low = credit.remainingUsd < Math.max(1, credit.startUsd * 0.1);
+  return (
+    <div className="tile" style={{ marginBottom: 10 }}>
+      <div className="label">추정 잔액</div>
+      <div className={`value${low ? " error" : ""}`}>{usd(Math.max(0, credit.remainingUsd))}</div>
+      <div className="sub">
+        {credit.since}에 본 잔액 {usd(credit.startUsd)} − 그 뒤 이 앱의 추정 사용액 {usd(credit.spentUsd)}
+      </div>
+      <div className="sub">
+        같은 계정의 크레딧을 다른 곳에서도 쓰면 실제 잔액은 이보다 적습니다.
+        {low && " 잔액이 얼마 남지 않았습니다. 콘솔에서 충전해 주세요."}
+      </div>
+    </div>
   );
 }
 

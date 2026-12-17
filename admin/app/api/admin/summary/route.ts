@@ -1,6 +1,6 @@
 import { isAdmin } from "@/lib/auth";
 import { fetchMonthCost } from "@/lib/anthropic-cost";
-import { estimateCostUsd, intEnv, kstDay, recentKstDays } from "@/lib/rules";
+import { estimateCostUsd, intEnv, kstDay, kstDaysBetween, parseCreditStart, recentKstDays } from "@/lib/rules";
 import { isPersistentStore, keys, store } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -42,6 +42,20 @@ export async function GET(request: Request) {
   const month = kstDay(now).slice(0, 7);
   const monthEstUsd = daily.filter((d) => d.date.startsWith(month)).reduce((s, d) => s + d.estUsd, 0);
 
+  // 추정 잔액: 콘솔에서 본 잔액에서 그날부터 이 서버가 쓴 추정 비용을 뺌
+  // (잔액을 본 날의 사용분도 빼므로 실제보다 조금 적게 보일 수 있음)
+  const start = parseCreditStart(process.env.CREDIT_BALANCE_USD, process.env.CREDIT_BALANCE_AT, kstDay(now));
+  let credit: { available: false } | { available: true; startUsd: number; since: string; spentUsd: number; remainingUsd: number } = {
+    available: false,
+  };
+  if (start) {
+    const sinceDays = kstDaysBetween(start.since, kstDay(now));
+    const tokens = await store.getNumbers(sinceDays.flatMap((d) => [keys.day(d, "in_tokens"), keys.day(d, "out_tokens")]));
+    let spentUsd = 0;
+    for (let i = 0; i < tokens.length; i += 2) spentUsd += estimateCostUsd(tokens[i], tokens[i + 1]);
+    credit = { available: true, ...start, spentUsd, remainingUsd: start.startUsd - spentUsd };
+  }
+
   const [anthropic, feedback, donations] = await Promise.all([
     fetchMonthCost(now),
     store.recent<Feedback>(keys.feedback, 200),
@@ -64,6 +78,7 @@ export async function GET(request: Request) {
       monthlyBudgetUsd: Number(process.env.MONTHLY_BUDGET_USD) || null,
     },
     usage: { daily, monthEstUsd },
+    credit,
     anthropic,
     donations: {
       recent: donations,
