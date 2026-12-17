@@ -1,13 +1,7 @@
 // lib/donation/donation_page.dart
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
-import '../emotune_server.dart';
-
-/// true이면 결제를 하지 않고 화면과 흐름만 시험합니다.
-/// 실제 결제를 연결할 때는 false로 바꾸고 TODO 부분을 채웁니다.
-const bool kDonationMockMode = true;
+import 'donation_store.dart';
 
 /// 후원 금액 한 칸의 정보
 class DonationTier {
@@ -64,49 +58,40 @@ class DonationPage extends StatefulWidget {
 }
 
 class _DonationPageState extends State<DonationPage> {
-  // 이미 후원한 상품 ID.
-  // 실제 결제를 연결한 뒤에는 스토어의 구매 기록으로 대체합니다.
-  final Set<String> _donated = {};
+  final DonationStore _store = DonationStore.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _store.addListener(_onStoreChanged);
+    _store.onMessage = _showSnack;
+    // 결제 가능 여부와 구매 기록(이미 후원한 금액)을 다시 불러옴
+    _store.refresh();
+  }
+
+  @override
+  void dispose() {
+    _store.removeListener(_onStoreChanged);
+    if (_store.onMessage == _showSnack) _store.onMessage = null;
+    super.dispose();
+  }
+
+  void _onStoreChanged() {
+    if (mounted) setState(() {});
+  }
 
   Future<void> _onTapTier(DonationTier tier) async {
-    if (_donated.contains(tier.productId)) return; // 금액별 1회 한정
-
-    if (!kDonationMockMode) {
-      // TODO: 실제 결제 연결 (구매 시작 → 결과 처리 → 완료 표시)
-      _showSnack('결제 연결 전입니다.');
+    // 금액별 1회 한정, 결제 진행 중에는 다시 누르지 않게
+    if (_store.owned.contains(tier.productId) ||
+        _store.pending.contains(tier.productId)) {
       return;
     }
-
-    // 테스트 모드: 결제 없이 완료 흐름만 확인합니다.
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('테스트 모드'),
-        content: Text(
-          '${_won(tier.price)} 후원을 시험합니다.\n실제 결제는 되지 않습니다.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('후원 완료로 처리'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      setState(() => _donated.add(tier.productId));
-      // 관리자 페이지 집계용 (서버는 아직 모두 '테스트'로 기록). 실패해도 무시
-      unawaited(EmotuneServer().reportDonation(tier.productId));
-      _showSnack('후원해 주셔서 고마워요. 덕분에 앱을 계속 가꿔 갈 수 있어요.');
-    }
+    final error = await _store.buy(tier.productId);
+    if (error != null) _showSnack(error);
   }
 
   void _showSnack(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
@@ -137,7 +122,7 @@ class _DonationPageState extends State<DonationPage> {
               child: ListTile(
                 title: Text('${_won(tier.price)} · ${tier.title}'),
                 subtitle: Text(tier.caption),
-                trailing: _donated.contains(tier.productId)
+                trailing: _store.owned.contains(tier.productId)
                     ? const Icon(Icons.check_circle, color: Colors.green)
                     : OutlinedButton(
                         onPressed: () => _onTapTier(tier),
