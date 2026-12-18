@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EmoTune 데이터 삭제 안내</title>
+  <style>
+    body { font-family: -apple-system, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; line-height: 1.7; max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; color: #222; }
+    h1 { font-size: 1.6em; }
+    h2 { font-size: 1.15em; margin-top: 1.8em; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+    .notice { background: #eef6ff; border-left: 4px solid #3a7bd5; padding: 12px 14px; margin: 16px 0; }
+    .muted { color: #666; font-size: 0.9em; }
+    a.button { display: inline-block; margin-top: 8px; padding: 10px 16px; background: #3a7bd5; color: #fff; text-decoration: none; border-radius: 6px; }
+  </style>
+</head>
+<body>
+
+<h1>EmoTune 데이터 삭제 안내</h1>
+<p class="muted">앱: EmoTune Diary (패키지 이름 io.github.anikwon.emotune.diary) · 시행일: 2026년 12월 18일</p>
+
+<div class="notice">
+  <strong>요약</strong><br>
+  일기와 기록은 이 기기 안에만 저장됩니다. 앱 안의 <strong>메뉴 &gt; 모든 데이터 삭제</strong>를 누르거나 앱을 삭제하면 기기의 데이터가 지워집니다.
+  EmoTune 서버에는 일기 본문이 저장되지 않으므로, 서버에서 지울 개인 데이터는 없습니다.
+</div>
+
+<h2>1. 앱에서 직접 삭제하기 (권장)</h2>
+<ol>
+  <li>앱을 열고 오른쪽 위 메뉴(⋮)를 누릅니다.</li>
+  <li>"모든 데이터 삭제"를 누릅니다.</li>
+  <li>확인 창에서 "모두 삭제"를 누르면 아래 내용이 기기에서 지워집니다.
+    <ul>
+      <li>모든 일기와 에너지·기분 기록</li>
+      <li>앱 안에 만들어 둔 백업 사본</li>
+      <li>Anthropic API 키와 설치 ID</li>
+    </ul>
+  </li>
+</ol>
+
+<h2>2. 앱 삭제로 지우기</h2>
+<p>앱을 삭제하면 앱 안의 데이터도 함께 지워집니다. 다만 다음 파일은 앱이 지우지 않으므로 직접 삭제해 주세요.</p>
+<ul>
+  <li><strong>다운로드 폴더의 백업 파일</strong>(<code>emotune_diary_backup_*.db</code>, <code>emotune_diary_*.txt</code>): 파일 앱에서 직접 삭제합니다.</li>
+</ul>
+
+<h2>3. 서버에 저장된 정보</h2>
+<ul>
+  <li><strong>일기 본문:</strong> 서버에 저장되지 않습니다. AI 분석 요청을 처리한 뒤 바로 버려지며, 점수만 앱으로 돌려줍니다.</li>
+  <li><strong>피드백 메시지:</strong> "의견 보내기"로 보낸 글은 개발자가 읽을 수 있도록 서버에 저장됩니다. 특정 글을 지우고 싶으면 아래 방법으로 요청해 주세요.</li>
+  <li><strong>익명 집계:</strong> 날짜별 요청 수, 토큰 사용량, 오류 횟수 같은 합계입니다. 설치 ID는 해시로만 다뤄서 누구의 기록인지 알 수 없으며, 개인을 특정할 수 없는 값이라 요청으로 지우지 않습니다.</li>
+</ul>
+
+<h2>4. 삭제를 요청하는 방법</h2>
+<p>기기에 있는 데이터는 위 1번이나 2번으로 직접 지울 수 있어서 개발자에게 요청할 내용이 없습니다. 서버에 남은 피드백 메시지 삭제나 그 밖의 문의는 아래 GitHub 이슈로 남겨 주세요. 제목에 "데이터 삭제 요청"이라고 적고, 어떤 내용을 지우고 싶은지 써 주세요.</p>
+<p>
+  <a class="button" href="https://github.com/anikwon/emotune_diary/issues/new">데이터 삭제 요청 이슈 작성하기</a>
+</p>
+<p class="muted">요청 내용은 개발자만 볼 수 있습니다. 일기 내용은 요청 글에 적지 않아도 됩니다.</p>
+
+<h2>5. 처리 기간</h2>
+<p>삭제 요청은 접수 후 7일 안에 처리합니다.</p>
+
+<h2>6. 관련 방침</h2>
+<p>자세한 내용은 <a href="privacy.html">개인정보처리방침</a>을 확인해 주세요.</p>
+
+</body>
+</html>
