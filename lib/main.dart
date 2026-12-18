@@ -28,6 +28,7 @@ import 'package:emotune_diary/energy_icon.dart';
 import 'package:emotune_diary/diary_dialogs.dart';
 import 'package:emotune_diary/home_layout.dart';
 import 'package:emotune_diary/download_saver.dart';
+import 'package:emotune_diary/data_eraser.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -677,6 +678,9 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                   ));
                 }
                 break;
+              case '전체삭제':
+                _confirmEraseAllData();
+                break;
               case '정보':
                 showDialog(
                   context: context,
@@ -837,6 +841,19 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                   ),
                   SizedBox(width: 8),
                   Text('정보'),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: '전체삭제',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.delete_forever,
+                    color: Colors.red.shade700,
+                  ),
+                  SizedBox(width: 8),
+                  Text('모든 데이터 삭제', style: TextStyle(color: Colors.red.shade700)),
                 ],
               ),
             ),
@@ -1467,6 +1484,62 @@ class _EmotionDiaryState extends State<EmotionDiary> {
           content: Text(e is DownloadSaveException
               ? e.message
               : '파일 저장 중 오류가 발생했습니다: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  /// 모든 데이터 삭제 전에 한 번 더 확인합니다.
+  Future<void> _confirmEraseAllData() async {
+    final confirmed = await showDialog<bool>(
+      context: this.context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('모든 데이터를 삭제할까요?'),
+        content: Text(
+          '다음 내용이 이 기기에서 영구적으로 삭제됩니다.\n\n'
+          '• 모든 일기와 에너지·기분 기록\n'
+          '• 앱 안에 만들어 둔 백업 사본\n'
+          '• Anthropic API 키와 설치 ID\n\n'
+          '다운로드 폴더의 백업 파일은 지워지지 않습니다. '
+          '지우기 전에 백업 파일을 저장해 두었는지 확인해 주세요.\n\n'
+          '이 작업은 되돌릴 수 없습니다.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text('모두 삭제', style: TextStyle(color: Colors.red.shade700)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _eraseAllData();
+  }
+
+  /// 앱 안의 모든 데이터를 지우고, 빈 상태로 다시 엽니다.
+  Future<void> _eraseAllData() async {
+    try {
+      await DataEraser().eraseAll(_database);
+      await _initializeDatabase();
+      if (!mounted) return;
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text('모든 데이터를 삭제했습니다. 다운로드 폴더의 백업 파일은 직접 지워 주세요.'),
+          backgroundColor: Colors.grey.shade600,
+          duration: Duration(seconds: 6),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Erase error: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text('데이터 삭제 중 오류가 발생했습니다: ${e.toString()}'),
           backgroundColor: Colors.red,
         ),
       );

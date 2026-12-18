@@ -57,6 +57,9 @@ class EmotuneServer {
     return id;
   }
 
+  /// 설치 ID 삭제 (모든 데이터 삭제 때 사용). 다음 요청부터 새 ID를 만듭니다.
+  Future<void> forgetInstallId() => _storage.delete(key: _kInstallId);
+
   /// 서버에 JSON을 보내고 응답을 돌려줍니다.
   /// 실패하면 화면에 그대로 보여 줄 수 있는 메시지를 담은 [EmotuneServerException].
   Future<Map<String, dynamic>> post(
