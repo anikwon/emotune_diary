@@ -1,4 +1,4 @@
-package com.example.emotune_diary
+package io.github.anikwon.emotune.diary
 
 import android.Manifest
 import android.content.ContentValues
