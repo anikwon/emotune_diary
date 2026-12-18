@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EmoTune 개인정보처리방침</title>
+  <style>
+    body { font-family: -apple-system, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; line-height: 1.7; max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; color: #222; }
+    h1 { font-size: 1.6em; }
+    h2 { font-size: 1.15em; margin-top: 1.8em; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+    .notice { background: #fff6e5; border-left: 4px solid #f0a500; padding: 12px 14px; margin: 16px 0; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.95em; }
+    th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { background: #f4f4f4; }
+    .muted { color: #666; font-size: 0.9em; }
+  </style>
+</head>
+<body>
+
+<h1>EmoTune 개인정보처리방침</h1>
+<p class="muted">시행일: 2026년 12월 18일 · 적용 버전: 1.0.8 이상</p>
+
+<p>EmoTune(이하 "앱")은 감정 일기 앱입니다. 이 방침은 앱이 어떤 정보를 다루고, 그중 무엇이 기기 밖으로 나가는지를 설명합니다.</p>
+
+<div class="notice">
+  <strong>가장 중요한 내용</strong><br>
+  AI 기분 분석을 사용하면 <strong>일기 본문이 외부 서버로 전송됩니다.</strong>
+  전송된 본문은 EmoTune 서버를 거쳐 Anthropic의 AI 서비스(Claude API)로 전달되어 감정 점수를 계산하는 데 쓰입니다.
+  서버는 본문을 저장하지 않으며, 분석 결과(점수)만 앱으로 돌려보냅니다.
+  AI 분석을 실행하지 않고 에너지와 기분을 직접 기록하면 일기 본문은 기기 밖으로 나가지 않습니다.
+</div>
+
+<h2>1. 기기에만 저장되는 정보</h2>
+<ul>
+  <li>일기 내용, 날짜, 에너지·기분 기록은 기기 안의 데이터베이스(SQLite)에 저장됩니다.</li>
+  <li>백업·내보내기 파일은 사용자가 직접 만들며, 기기의 다운로드 폴더에 저장됩니다. 이 파일은 개발자에게 전송되지 않습니다.</li>
+</ul>
+
+<h2>2. 외부 서버로 전송되는 정보</h2>
+<table>
+  <thead>
+    <tr><th>전송 시점</th><th>전송되는 내용</th><th>받는 곳</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>AI 기분 분석 실행 시</td>
+      <td>일기 본문, 무작위로 만든 설치 ID, 앱 버전</td>
+      <td>EmoTune 서버 → Anthropic API</td>
+    </tr>
+    <tr>
+      <td>피드백 보내기 시</td>
+      <td>사용자가 입력한 피드백 내용, 설치 ID, 앱 버전</td>
+      <td>EmoTune 서버</td>
+    </tr>
+    <tr>
+      <td>후원 완료 시</td>
+      <td>후원 상품 번호, 설치 ID, 앱 버전</td>
+      <td>EmoTune 서버</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>3. AI 분석과 일기 본문</h2>
+<ul>
+  <li><strong>전송:</strong> AI 분석을 실행하면 일기 본문이 EmoTune 서버로 보내지고, 서버가 이를 Anthropic API에 전달해 감정 점수를 받습니다.</li>
+  <li><strong>서버 저장:</strong> EmoTune 서버는 일기 본문을 저장하거나 로그에 남기지 않습니다. 분석이 끝나면 점수만 앱으로 돌려줍니다.</li>
+  <li><strong>Anthropic 처리:</strong> 본문은 Anthropic의 정책에 따라 처리됩니다. Anthropic이 요청 데이터를 어떻게 보관하는지는 Anthropic의 개인정보 정책을 확인하세요.</li>
+  <li><strong>직접 키 사용:</strong> 설정에 본인의 Anthropic API 키를 입력하면 EmoTune 서버를 거치지 않고 기기에서 Anthropic으로 직접 분석 요청을 보냅니다. 이 경우 개발자는 본문을 받지 않지만, 전송은 Anthropic으로 이루어집니다.</li>
+  <li><strong>분석 사용 안 함:</strong> AI 분석을 쓰지 않으면 일기 본문은 기기 밖으로 나가지 않습니다.</li>
+</ul>
+
+<h2>4. 설치 ID와 통계</h2>
+<ul>
+  <li>앱은 처음 실행할 때 무작위 설치 ID를 만들어 기기의 보안 저장소에 보관합니다. 이름, 전화번호, 계정 정보와 연결되지 않습니다.</li>
+  <li>서버는 설치 ID를 해시(암호화된 값)로만 다룹니다. 하루 사용 횟수 제한과 전체 집계에 쓰며, 익명 통계만 남습니다.</li>
+  <li>서버에 남는 것은 날짜별 요청 수, 토큰 사용량, 오류 횟수 같은 집계 값입니다. 일기 내용은 포함되지 않습니다.</li>
+</ul>
+
+<h2>5. 후원</h2>
+<p>후원은 Google Play 결제로 처리됩니다. 결제 정보는 Google이 관리하며 EmoTune은 결제 카드 정보를 받지 않습니다. 앱은 결제가 끝났다는 사실(상품 번호)만 서버에 알립니다.</p>
+
+<h2>6. 권한</h2>
+<p>앱은 기기의 다운로드 폴더에 백업·내보내기 파일을 저장하기 위해 저장소 접근 권한을 사용합니다(Android 9 이하). 그 밖의 개인정보(연락처, 위치, 사진 등)에는 접근하지 않습니다.</p>
+
+<h2>7. 보관과 삭제</h2>
+<ul>
+  <li>기기 안의 데이터는 앱을 삭제하면 함께 지워집니다. 삭제 전에 백업을 만들어 두세요.</li>
+  <li>서버에는 일기 본문이 저장되지 않으므로 별도로 삭제를 요청할 내용이 없습니다. 설치 ID 해시와 익명 집계는 집계 목적으로 보관됩니다.</li>
+</ul>
+
+<h2>8. 제3자 제공</h2>
+<p>개발자는 개인정보를 판매하거나 광고 목적으로 제공하지 않습니다. AI 분석을 위해 일기 본문이 Anthropic에 전달되는 것은 위 3번에서 설명한 대로입니다.</p>
+
+<h2>9. 방침 변경</h2>
+<p>방침이 바뀌면 이 페이지에서 알리고, 시행일을 고칩니다.</p>
+
+<h2>10. 문의</h2>
+<p>문의와 요청은 <a href="https://github.com/anikwon/emotune_diary/issues">GitHub 이슈</a>로 남겨 주세요.</p>
+
+</body>
+</html>
