@@ -10,6 +10,10 @@ class PrivacyNotice extends StatelessWidget {
   final bool compact;
   final bool moodOnly;
 
+  /// 전체 개인정보처리방침 페이지 (GitHub Pages)
+  static final Uri policyUri =
+      Uri.parse('https://anikwon.github.io/emotune_diary/privacy.html');
+
   /// 안내 문구 (한곳에서 관리)
   static const String fullText =
       '• 일기와 에너지·기분 기록은 이 기기 안(sqflite DB)에만 저장됩니다.\n'

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'ai_mood_service.dart';
 import 'api_key_store.dart';
@@ -17,6 +18,24 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late final ApiKeyStore _keyStore = widget._keyStore ?? ApiKeyStore();
   final TextEditingController _keyController = TextEditingController();
+
+  /// 브라우저로 개인정보처리방침 페이지를 엽니다.
+  Future<void> _openPrivacyPolicy() async {
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        PrivacyNotice.policyUri,
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (e) {
+      debugPrint('Open privacy policy error: $e');
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('브라우저를 열 수 없습니다. 주소: ${PrivacyNotice.policyUri}')),
+      );
+    }
+  }
 
   /// 현재 저장된 키 (마스킹해서만 표시). null이면 저장된 키 없음
   String? _savedKey;
@@ -158,6 +177,15 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 const SizedBox(height: 8),
                 const PrivacyNotice(),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _openPrivacyPolicy,
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: const Text('개인정보처리방침 전문 보기'),
+                  ),
+                ),
               ],
             ),
     );
