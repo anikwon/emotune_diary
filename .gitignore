@@ -49,3 +49,11 @@ app.*.map.json
 
 # 서버 주소·앱 공유 값 (빌드 때 --dart-define-from-file 로 넣음). 절대 커밋하지 않음
 dart_defines.json
+
+# 서명 키·인증서 (안드로이드 업로드 키, iOS 인증서). 절대 커밋하지 않음
+key.properties
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.cer
