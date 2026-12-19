@@ -114,7 +114,10 @@ class DonationStore extends ChangeNotifier {
           pending.remove(id);
           owned.add(id);
           // 관리자 페이지 집계용. 실패해도 무시 (실제 매출은 플레이 콘솔 기준)
-          unawaited(EmotuneServer().reportDonation(id));
+          unawaited(EmotuneServer().reportDonation(
+            id,
+            purchaseToken: purchase.verificationData.serverVerificationData,
+          ));
           onMessage?.call('후원해 주셔서 고마워요. 덕분에 앱을 계속 가꿔 갈 수 있어요.');
         case PurchaseStatus.restored:
           pending.remove(id);
