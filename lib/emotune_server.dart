@@ -116,9 +116,13 @@ class EmotuneServer {
       post('/api/feedback', {'message': message.trim()});
 
   /// 후원 완료 알림 (실패해도 사용자 흐름은 막지 않음)
-  Future<void> reportDonation(String productId) async {
+  /// [purchaseToken]은 플레이 영수증(구매 토큰). 서버가 이걸로 실제 결제인지 확인합니다.
+  Future<void> reportDonation(String productId, {String? purchaseToken}) async {
     try {
-      await post('/api/donation', {'productId': productId});
+      await post('/api/donation', {
+        'productId': productId,
+        if (purchaseToken != null && purchaseToken.isNotEmpty) 'purchaseToken': purchaseToken,
+      });
     } on EmotuneServerException {
       // 통계용 알림이라 실패해도 무시
     }
