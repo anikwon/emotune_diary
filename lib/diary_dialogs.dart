@@ -177,7 +177,7 @@ class _EditDiaryDialogState extends State<EditDiaryDialog> {
                   decoration: InputDecoration(
                     border: InputBorder.none,
                     hintText: '일기를 수정해주세요...',
-                    hintStyle: TextStyle(color: Colors.grey.shade600, fontSize: 18),
+                    hintStyle: TextStyle(color: Colors.grey.shade400),
                   ),
                 ),
               ),

@@ -74,8 +74,7 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
                 hintText: '예: 그래프에서 한 달씩 보고 싶어요',
                 // 실제 입력한 글과 헷갈리지 않도록 예시 문구는 흐리게
                 hintStyle: TextStyle(
-                  color: Colors.grey.shade600,
-                  fontSize: 18,
+                  color: Colors.grey.shade400,
                   fontStyle: FontStyle.italic,
                 ),
               ),
