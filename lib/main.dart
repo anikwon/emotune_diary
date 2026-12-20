@@ -1845,7 +1845,8 @@ class _DiaryWritePageState extends State<DiaryWritePage> {
                     border: InputBorder.none,
                     hintText: '일기를 작성해주세요...',
                     hintStyle: TextStyle(
-                      color: Colors.grey.shade400,
+                      color: Colors.grey.shade600,
+                      fontSize: 18,
                     ),
                   ),
                 ),
