@@ -805,19 +805,21 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                 ],
               ),
             ),
-            PopupMenuItem<String>(
-              value: '후원',
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.favorite_border,
-                    color: Colors.grey.shade600,
-                  ),
-                  SizedBox(width: 8),
-                  Text('개발자 후원'),
-                ],
+            // iOS 1.0 심사 전까지 후원 메뉴 숨김 (결제 검증 전이라 테스트 모드만 동작)
+            if (!Platform.isIOS)
+              PopupMenuItem<String>(
+                value: '후원',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.favorite_border,
+                      color: Colors.grey.shade600,
+                    ),
+                    SizedBox(width: 8),
+                    Text('개발자 후원'),
+                  ],
+                ),
               ),
-            ),
             PopupMenuItem<String>(
               value: '의견',
               child: Row(
