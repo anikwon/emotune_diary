@@ -20,7 +20,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:emotune_diary/mood_analyzer.dart';
 import 'package:emotune_diary/ai_mood_service.dart';
-import 'package:emotune_diary/api_key_store.dart';
 import 'package:emotune_diary/energy_scale.dart';
 import 'package:emotune_diary/privacy_notice.dart';
 import 'package:emotune_diary/settings_page.dart';
@@ -106,11 +105,9 @@ class _EmotionDiaryState extends State<EmotionDiary> {
 
   // AI 자동 분석 (일기 본문 → 에너지/기분 1~10)
   final AiMoodService _aiService = AiMoodService();
-  final ApiKeyStore _keyStore = ApiKeyStore();
 
-  /// AI 분석을 쓸 수 있는지: EmoTune 서버가 설정된 빌드이거나, 본인 키를 넣은 경우
-  Future<bool> _aiAvailable() async =>
-      EmotuneServer.isConfigured || await _keyStore.hasKey();
+  /// AI 분석을 쓸 수 있는지: EmoTune 서버 주소가 빌드에 들어 있는지 확인
+  Future<bool> _aiAvailable() async => EmotuneServer.isConfigured;
 
   @override
   void initState() {
@@ -219,7 +216,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
 
   /// 직접 기록 저장: 에너지는 사용자가 고른 5단계, 기분은 AI가 본문을 읽고 매긴 1~10 값.
   ///
-  /// - API 키가 있으면 저장 전에 본문을 AI로 보내 기분 점수를 받아옵니다
+  /// - AI 분석 서버가 설정된 빌드이면 저장 전에 본문을 AI로 보내 기분 점수를 받아옵니다
   ///   (사용자가 고른 에너지는 그대로 두고, AI 결과 중 기분만 사용).
   /// - 키가 없거나 분석에 실패해도 일기는 저장합니다(기분만 비어 있음).
   ///   직접 기록은 간단해야 하므로 AI 실패 때문에 저장이 막히지 않게 합니다.
@@ -276,7 +273,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
       if (!mounted) return;
       ScaffoldMessenger.of(this.context).showSnackBar(
         SnackBar(
-          content: Text('메뉴 > 설정에서 Anthropic API 키를 먼저 입력해 주세요.'),
+          content: Text('이 빌드에서는 AI 분석 서버를 사용할 수 없어 기존 일기를 분석할 수 없습니다.'),
           backgroundColor: Colors.grey.shade600,
         ),
       );
@@ -428,7 +425,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
     return null;
   }
 
-  /// 일기 수정 저장. API 키가 있으면 수정한 본문을 AI로 다시 분석해 점수를 갱신합니다.
+  /// 일기 수정 저장. AI 분석 서버가 설정된 빌드이면 수정한 본문을 AI로 다시 분석해 점수를 갱신합니다.
   ///
   /// - AI 기록(에너지를 그대로 둔 경우): 에너지·기분 점수와 5단계 에너지를 모두 새 결과로 바꿈
   /// - 직접 기록, 또는 [switchToManual]이 true(AI 기록의 에너지를 사용자가 직접 바꾼 경우):
@@ -1196,33 +1193,16 @@ class _EmotionDiaryState extends State<EmotionDiary> {
   }
 
   /// AI 자동 기록용 작성 화면 열기.
-  /// API 키가 없으면 작성 화면 대신 설정 화면으로 안내합니다.
+  /// 서버 주소가 없는 빌드에서는 작성 화면 대신 안내 문구만 보여 줍니다.
   Future<void> _openAiWritePage() async {
     if (!await _aiAvailable()) {
       if (!mounted) return;
-      final goSettings = await showDialog<bool>(
-        context: this.context,
-        builder: (context) => AlertDialog(
-          title: Text('API 키가 필요합니다'),
-          content: Text('AI 자동 기록을 사용하려면 설정에서 Anthropic API 키를 먼저 입력해 주세요.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text('취소'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text('설정으로 이동'),
-            ),
-          ],
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text('이 빌드에서는 AI 분석 서버를 사용할 수 없어 AI 자동 기록을 쓸 수 없습니다.'),
+          backgroundColor: Colors.grey.shade600,
         ),
       );
-      if (goSettings == true && mounted) {
-        Navigator.push(
-          this.context,
-          MaterialPageRoute(builder: (context) => SettingsPage()),
-        );
-      }
       return;
     }
 
@@ -1820,7 +1800,7 @@ class DiaryWritePage extends StatefulWidget {
   /// true면 저장할 때 AI로 에너지/기분을 분석 (본문이 외부로 전송됨을 안내)
   final bool aiMode;
 
-  /// 직접 기록에서 기분 분석을 위해 본문을 전송하는지 (API 키가 있을 때 true)
+  /// 직접 기록에서 기분 분석을 위해 본문을 전송하는지 (AI 분석 서버가 설정된 빌드일 때 true)
   final bool sendsTextForMood;
 
   const DiaryWritePage({

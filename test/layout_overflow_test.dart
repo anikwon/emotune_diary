@@ -2,7 +2,6 @@
 //
 // Flutter 테스트에서는 overflow가 생기면 예외로 보고되므로,
 // 각 화면을 여러 화면 크기(세로/가로)와 키보드 높이로 그려 보고 예외가 없는지 확인합니다.
-import 'package:emotune_diary/api_key_store.dart';
 import 'package:emotune_diary/diary_dialogs.dart';
 import 'package:emotune_diary/donation/donation_page.dart';
 import 'package:emotune_diary/feedback_dialog.dart';
@@ -108,12 +107,6 @@ List<Map<String, dynamic>> sampleRows() {
         'source': 'manual',
       },
   ];
-}
-
-/// 보안 저장소 플러그인 없이 쓰는 가짜 키 보관소
-class FakeKeyStore extends ApiKeyStore {
-  @override
-  Future<String?> read() async => 'sk-ant-test-key-1234';
 }
 
 void main() {
@@ -234,7 +227,7 @@ void main() {
       testWidgets('설정 화면', (tester) async {
         applyScreen(tester, s);
         await tester.pumpWidget(
-          MaterialApp(home: SettingsPage(keyStore: FakeKeyStore())),
+          const MaterialApp(home: SettingsPage()),
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
