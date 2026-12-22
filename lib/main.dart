@@ -802,9 +802,7 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                 ],
               ),
             ),
-            // iOS 1.0 심사 전까지 후원 메뉴 숨김 (결제 검증 전이라 테스트 모드만 동작)
-            if (!Platform.isIOS)
-              PopupMenuItem<String>(
+            PopupMenuItem<String>(
                 value: '후원',
                 child: Row(
                   children: [

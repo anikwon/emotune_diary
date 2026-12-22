@@ -103,6 +103,18 @@ class DonationStore extends ChangeNotifier {
     }
   }
 
+  /// 구매 복원. 앱 내 구입 항목은 심사 요건상 복원 수단이 있어야 하므로 버튼으로 호출합니다.
+  /// 복원된 구매는 purchaseStream의 restored 상태로 들어와 owned에 반영됩니다.
+  Future<void> restore() async {
+    try {
+      await InAppPurchase.instance.restorePurchases();
+      onMessage?.call('구매 기록을 확인했어요. 이전에 후원하신 내역이 있으면 표시됩니다.');
+    } catch (e) {
+      debugPrint('Restore error: $e');
+      onMessage?.call('구매 복원을 하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    }
+  }
+
   Future<void> _onPurchases(List<PurchaseDetails> purchases) async {
     for (final purchase in purchases) {
       final id = purchase.productID;

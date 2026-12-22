@@ -109,7 +109,15 @@ class _DonationPageState extends State<DonationPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('개발자 후원')),
+      appBar: AppBar(
+        title: const Text('개발자 후원'),
+        actions: [
+          TextButton(
+            onPressed: _store.restore,
+            child: const Text('구매 복원'),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -120,7 +128,10 @@ class _DonationPageState extends State<DonationPage> {
           for (final tier in donationTiers)
             Card(
               child: ListTile(
-                title: Text('${_won(tier.price)} · ${tier.title}'),
+                // 스토어에서 받은 현지 가격을 우선 쓰고, 못 받았을 때만 기본 금액을 씁니다.
+                title: Text(
+                  '${_store.products[tier.productId]?.price ?? _won(tier.price)} · ${tier.title}',
+                ),
                 subtitle: Text(tier.caption),
                 trailing: _store.owned.contains(tier.productId)
                     ? const Icon(Icons.check_circle, color: Colors.green)
