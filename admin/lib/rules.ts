@@ -6,8 +6,14 @@ export const MAX_DIARY_CHARS = 5_000;
 /** 피드백 최대 길이(글자) */
 export const MAX_FEEDBACK_CHARS = 2_000;
 
-/** 후원 상품 ID → 금액(원). 앱의 donationTiers 와 같아야 함 */
+/**
+ * 후원 상품 ID → 금액(원). 앱의 donationTiers 와 같아야 함.
+ * tip_* 는 소모성 상품(현재 버전). support_* 는 예전 비소모성 상품으로, 이미 기록된 후원을 위해 남겨 둠.
+ */
 export const DONATION_PRICES: Record<string, number> = {
+  tip_1000: 1000,
+  tip_2000: 2000,
+  tip_3000: 3000,
   support_1000: 1000,
   support_2000: 2000,
   support_3000: 3000,

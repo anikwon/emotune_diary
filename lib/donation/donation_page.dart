@@ -20,19 +20,19 @@ class DonationTier {
 
 const donationTiers = <DonationTier>[
   DonationTier(
-    productId: 'support_1000',
+    productId: 'tip_1000',
     price: 1000,
     title: '작은 응원',
     caption: '가볍게 고마움을 전하고 싶을 때',
   ),
   DonationTier(
-    productId: 'support_2000',
+    productId: 'tip_2000',
     price: 2000,
     title: '든든한 응원',
     caption: '이 앱이 계속 자라기를 바랄 때',
   ),
   DonationTier(
-    productId: 'support_3000',
+    productId: 'tip_3000',
     price: 3000,
     title: '큰 응원',
     caption: '개발을 크게 밀어 주고 싶을 때',
