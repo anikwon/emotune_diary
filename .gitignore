@@ -57,3 +57,6 @@ key.properties
 *.p12
 *.mobileprovision
 *.cer
+
+# 스토어 스크린샷 보관본 (규격 외 파일, 임시 캡처, 대용량 동영상). 로컬에만 둠
+store_assets/_archive/
