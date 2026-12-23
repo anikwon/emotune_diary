@@ -6,14 +6,14 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 
 import '../emotune_server.dart';
 
-/// 구글 플레이 결제로 받는 후원 처리.
+/// 스토어(App Store / 구글 플레이) 결제로 받는 후원 처리.
 ///
-/// - 후원 상품은 금액마다 한 번만 살 수 있는 "1회성 상품"입니다 (buyNonConsumable).
-///   그래서 앱을 다시 설치해도 플레이의 구매 기록으로 '후원 완료' 표시가 돌아옵니다.
+/// - 후원 상품은 소모성 상품입니다 (buyConsumable). 같은 금액을 여러 번 후원할 수 있고,
+///   후원 기록은 앱 안에 따로 남기지 않습니다. 기능 잠금 해제나 '후원 완료' 표시는 없습니다.
 /// - 결제 결과는 앱 전체에서 이 객체 하나가 받습니다. 후원 화면을 닫은 뒤에 결제가
 ///   끝나도 구매 확정(completePurchase)을 빠뜨리지 않기 위해서입니다.
-///   (확정하지 않은 구매는 플레이가 3일 뒤 자동으로 환불합니다)
-/// - 상품 ID는 플레이 콘솔의 인앱 상품 ID와 똑같아야 합니다 (donation_page.dart의 donationTiers).
+///   (확정하지 않은 구매는 스토어가 자동으로 환불하거나 계속 다시 보냅니다)
+/// - 상품 ID는 스토어 콘솔의 인앱 상품 ID와 똑같아야 합니다 (donation_page.dart의 donationTiers).
 class DonationStore extends ChangeNotifier {
   DonationStore._();
 
@@ -27,9 +27,6 @@ class DonationStore extends ChangeNotifier {
 
   /// 플레이에서 불러온 상품 (ID → 상품 정보). 콘솔에 등록되지 않은 상품은 빠짐
   final Map<String, ProductDetails> products = {};
-
-  /// 이미 후원한 상품 ID (플레이 구매 기록 기준)
-  final Set<String> owned = {};
 
   /// 결제가 진행 중인 상품 ID
   final Set<String> pending = {};
@@ -87,11 +84,12 @@ class DonationStore extends ChangeNotifier {
   Future<String?> buy(String productId) async {
     final product = products[productId];
     if (available != true || product == null) {
-      return '지금은 후원을 진행할 수 없어요. 구글 플레이 연결을 확인한 뒤 잠시 후 다시 시도해 주세요.';
+      return '지금은 후원을 진행할 수 없어요. 스토어 연결을 확인한 뒤 잠시 후 다시 시도해 주세요.';
     }
     try {
-      final started = await InAppPurchase.instance.buyNonConsumable(
+      final started = await InAppPurchase.instance.buyConsumable(
         purchaseParam: PurchaseParam(productDetails: product),
+        autoConsume: true,
       );
       if (!started) return '결제 창을 열지 못했어요. 잠시 후 다시 시도해 주세요.';
       pending.add(productId);
@@ -104,7 +102,7 @@ class DonationStore extends ChangeNotifier {
   }
 
   /// 구매 복원. 앱 내 구입 항목은 심사 요건상 복원 수단이 있어야 하므로 버튼으로 호출합니다.
-  /// 복원된 구매는 purchaseStream의 restored 상태로 들어와 owned에 반영됩니다.
+  /// 복원된 구매는 purchaseStream의 restored 상태로 들어와 처리됩니다. (소모성 상품은 보통 복원되지 않음)
   Future<void> restore() async {
     try {
       await InAppPurchase.instance.restorePurchases();
@@ -124,13 +122,11 @@ class DonationStore extends ChangeNotifier {
           onMessage?.call('결제를 처리하는 중이에요. 완료되면 후원 완료로 표시됩니다.');
         case PurchaseStatus.purchased:
           pending.remove(id);
-          owned.add(id);
-          // 관리자 페이지 집계용. 실패해도 무시 (실제 매출은 플레이 콘솔 기준)
+          // 관리자 페이지 집계용. 실패해도 무시 (실제 매출은 스토어 콘솔 기준)
           unawaited(EmotuneServer().reportDonation(id));
           onMessage?.call('후원해 주셔서 고마워요. 덕분에 앱을 계속 가꿔 갈 수 있어요.');
         case PurchaseStatus.restored:
           pending.remove(id);
-          owned.add(id);
         case PurchaseStatus.error:
           pending.remove(id);
           onMessage?.call('결제를 완료하지 못했어요. 다시 시도해 주세요.');

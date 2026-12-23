@@ -81,9 +81,8 @@ class _DonationPageState extends State<DonationPage> {
   }
 
   Future<void> _onTapTier(DonationTier tier) async {
-    // 금액별 1회 한정, 결제 진행 중에는 다시 누르지 않게
-    if (_store.owned.contains(tier.productId) ||
-        _store.pending.contains(tier.productId)) {
+    // 소모성 상품이라 여러 번 후원할 수 있음. 결제 진행 중에는 다시 누르지 않게만 막음
+    if (_store.pending.contains(tier.productId)) {
       return;
     }
     final error = await _store.buy(tier.productId);
@@ -133,12 +132,10 @@ class _DonationPageState extends State<DonationPage> {
                   '${_store.products[tier.productId]?.price ?? _won(tier.price)} · ${tier.title}',
                 ),
                 subtitle: Text(tier.caption),
-                trailing: _store.owned.contains(tier.productId)
-                    ? const Icon(Icons.check_circle, color: Colors.green)
-                    : OutlinedButton(
-                        onPressed: () => _onTapTier(tier),
-                        child: const Text('후원하기'),
-                      ),
+                trailing: OutlinedButton(
+                  onPressed: () => _onTapTier(tier),
+                  child: const Text('후원하기'),
+                ),
               ),
             ),
           const SizedBox(height: 12),
