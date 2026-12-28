@@ -805,18 +805,18 @@ class _EmotionDiaryState extends State<EmotionDiary> {
             // iOS 1.0.8 심사 전까지 후원 메뉴 숨김 (후원 상품은 1.0.9에서 제출)
             if (!Platform.isIOS)
             PopupMenuItem<String>(
-                value: '후원',
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.favorite_border,
-                      color: Colors.grey.shade600,
-                    ),
-                    SizedBox(width: 8),
-                    Text('개발자 후원'),
-                  ],
-                ),
+              value: '후원',
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.favorite_border,
+                    color: Colors.grey.shade600,
+                  ),
+                  SizedBox(width: 8),
+                  Text('개발자 후원'),
+                ],
               ),
+            ),
             PopupMenuItem<String>(
               value: '의견',
               child: Row(
@@ -852,7 +852,8 @@ class _EmotionDiaryState extends State<EmotionDiary> {
                     color: Colors.red.shade700,
                   ),
                   SizedBox(width: 8),
-                  Text('모든 데이터 삭제', style: TextStyle(color: Colors.red.shade700)),
+                  Text('모든 데이터 삭제',
+                      style: TextStyle(color: Colors.red.shade700)),
                 ],
               ),
             ),

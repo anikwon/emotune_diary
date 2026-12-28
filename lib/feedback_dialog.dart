@@ -60,7 +60,8 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
             Text(
               '불편한 점, 바라는 기능, 고마운 점 무엇이든 적어 주세요. '
               '보낸 글은 개발자만 읽으며, 일기 내용이나 기기 정보는 함께 보내지 않습니다.',
-              style: TextStyle(fontSize: 13, color: Colors.grey.shade700, height: 1.5),
+              style: TextStyle(
+                  fontSize: 13, color: Colors.grey.shade700, height: 1.5),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -80,7 +81,8 @@ class _FeedbackDialogState extends State<FeedbackDialog> {
               ),
             ),
             if (_error != null)
-              Text(_error!, style: TextStyle(color: Colors.red.shade700, fontSize: 13)),
+              Text(_error!,
+                  style: TextStyle(color: Colors.red.shade700, fontSize: 13)),
           ],
         ),
       ),

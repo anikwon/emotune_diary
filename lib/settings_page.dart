@@ -23,7 +23,8 @@ class SettingsPage extends StatelessWidget {
     }
     if (!opened && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('브라우저를 열 수 없습니다. 주소: ${PrivacyNotice.policyUri}')),
+        SnackBar(
+            content: Text('브라우저를 열 수 없습니다. 주소: ${PrivacyNotice.policyUri}')),
       );
     }
   }

@@ -37,7 +37,8 @@ class DataEraser {
     final docsDir = await getApplicationDocumentsDirectory();
     if (await docsDir.exists()) {
       await for (final entity in docsDir.list()) {
-        if (entity is File && basename(entity.path).startsWith('emotune_diary_')) {
+        if (entity is File &&
+            basename(entity.path).startsWith('emotune_diary_')) {
           await entity.delete();
         }
       }

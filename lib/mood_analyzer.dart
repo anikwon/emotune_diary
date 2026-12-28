@@ -105,7 +105,8 @@ class MoodAnalyzer {
 
     final records = input
         .where((r) =>
-            !r.date.isAfter(now) && now.difference(r.date).inDays <= lookbackDays)
+            !r.date.isAfter(now) &&
+            now.difference(r.date).inDays <= lookbackDays)
         .toList()
       ..sort((a, b) => a.date.compareTo(b.date));
 
@@ -145,8 +146,8 @@ class MoodAnalyzer {
 
     // 2) 편차 규칙 (기준선 대비 z-score)
     if (baseline.length >= minBaselineSize) {
-      final mean =
-          baseline.map((r) => r.level).reduce((a, b) => a + b) / baseline.length;
+      final mean = baseline.map((r) => r.level).reduce((a, b) => a + b) /
+          baseline.length;
       final variance = baseline.map((r) {
             final d = r.level - mean;
             return d * d;

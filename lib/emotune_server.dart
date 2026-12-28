@@ -69,7 +69,11 @@ class EmotuneServer {
     if (!isConfigured) {
       throw const EmotuneServerException('AI 분석 서버가 설정되지 않은 빌드입니다.');
     }
-    final payload = {...body, 'installId': await installId(), 'appVersion': appVersion};
+    final payload = {
+      ...body,
+      'installId': await installId(),
+      'appVersion': appVersion
+    };
 
     final http.Response response;
     try {
@@ -97,7 +101,8 @@ class EmotuneServer {
     } on FormatException {
       decoded = null;
     }
-    final json = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
+    final json =
+        decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
 
     if (response.statusCode != 200) {
       // 서버는 실패 이유를 한국어 문구로 보내 줌
